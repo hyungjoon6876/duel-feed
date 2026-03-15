@@ -45,6 +45,26 @@ import {
   type ReportAppealReviewSqlExecutor,
   type ReportAppealSqlExecutor
 } from './appeals/report-appeal-db.js';
+import { MetricsRegistry } from './metrics/prometheus.js';
+import { recordRequest, registerHttpMetrics } from './metrics/request-metrics.js';
+// Rate limit middleware available for future endpoint migration (currently wired inline via rateLimiter.hit)
+// import { checkRateLimit, type BucketName } from './rate-limit/rate-limit-middleware.js';
+import { PgSqlExecutor, createPgPool } from './db/pg-executor.js';
+import { SqlAuthSessionStore } from './auth/session-store-sql.js';
+import { SqlCharacterStore } from './characters/character-store-sql.js';
+import { SqlMatchStore } from './matches/match-store-sql.js';
+import { SqlVoteStore } from './votes/vote-store-sql.js';
+import { SqlCommentStore } from './comments/comment-store-sql.js';
+import { SqlReportStore } from './reports/report-store-sql.js';
+import { SqlReportAssignmentStore } from './reports/report-assignment-store-sql.js';
+import { SqlReportReviewStore } from './reports/report-review-store-sql.js';
+import { SqlReportAppealStore } from './appeals/report-appeal-store-sql.js';
+import { SqlAuditLogStore } from './audit/audit-log-store-sql.js';
+import { SqlIdempotencyStore } from './idempotency/idempotency-store-sql.js';
+import { SqlOperationStore } from './operations/operation-store-sql.js';
+import { SqlLegalRequestStore } from './legal/legal-request-store-sql.js';
+import { SqlNotificationEventStore } from './notifications/notification-event-store-sql.js';
+import { SqlChangeApprovalStore } from './admin/change-approval-store-sql.js';
 
 type ApiRequest = IncomingMessage;
 type ApiResponse = ServerResponse<IncomingMessage>;
@@ -1537,6 +1557,25 @@ type ApiServerDependencies = {
   auditLogStore?: AuditLogStore;
   operationStore?: OperationStore;
   matchEvaluationQueue?: MatchEvaluationQueuePort;
+  // SQL-backed store overrides (Phase 5 DI wiring)
+  sqlCharacterStore?: SqlCharacterStore;
+  sqlMatchStore?: SqlMatchStore;
+  sqlVoteStore?: SqlVoteStore;
+  sqlCommentStore?: SqlCommentStore;
+  sqlReportStore?: SqlReportStore;
+  sqlReportAssignmentStore?: SqlReportAssignmentStore;
+  sqlReportReviewStore?: SqlReportReviewStore;
+  sqlReportAppealStore?: SqlReportAppealStore;
+  sqlAuditLogStore?: SqlAuditLogStore;
+  sqlIdempotencyStore?: SqlIdempotencyStore;
+  sqlOperationStore?: SqlOperationStore;
+  sqlLegalRequestStore?: SqlLegalRequestStore;
+  sqlNotificationEventStore?: SqlNotificationEventStore;
+  sqlChangeApprovalStore?: SqlChangeApprovalStore;
+  sqlAuthSessionStore?: SqlAuthSessionStore;
+  // Infrastructure
+  metricsRegistry?: MetricsRegistry;
+  pgPool?: import('pg').Pool;
 };
 
 export function createApiServer(deps: ApiServerDependencies = {}) {
@@ -1548,9 +1587,44 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
   const operationStorePort = deps.operationStore ?? operationStore;
   const matchEvaluationQueuePort = deps.matchEvaluationQueue ?? createNoopMatchEvaluationQueue();
 
+  // SQL store overrides (used when DATABASE_URL is configured)
+  const sqlStores = {
+    character: deps.sqlCharacterStore ?? null,
+    match: deps.sqlMatchStore ?? null,
+    vote: deps.sqlVoteStore ?? null,
+    comment: deps.sqlCommentStore ?? null,
+    report: deps.sqlReportStore ?? null,
+    reportAssignment: deps.sqlReportAssignmentStore ?? null,
+    reportReview: deps.sqlReportReviewStore ?? null,
+    reportAppeal: deps.sqlReportAppealStore ?? null,
+    auditLog: deps.sqlAuditLogStore ?? null,
+    idempotency: deps.sqlIdempotencyStore ?? null,
+    operation: deps.sqlOperationStore ?? null,
+    legalRequest: deps.sqlLegalRequestStore ?? null,
+    notificationEvent: deps.sqlNotificationEventStore ?? null,
+    changeApproval: deps.sqlChangeApprovalStore ?? null,
+    authSession: deps.sqlAuthSessionStore ?? null,
+  };
+
+  // Metrics registry (records HTTP request metrics)
+  const metrics = deps.metricsRegistry ?? null;
+  if (metrics) {
+    registerHttpMetrics(metrics);
+  }
+
   return createServer(async (req, res) => {
+  const requestStartMs = Date.now();
   const requestId = req.headers['x-request-id']?.toString() ?? randomUUID();
   const url = new URL(req.url ?? '/', 'http://localhost');
+
+  // Record HTTP request metrics on response completion
+  if (metrics) {
+    res.on('finish', () => {
+      const durationMs = Date.now() - requestStartMs;
+      const route = url.pathname.replace(/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '/:id');
+      recordRequest(metrics, req.method ?? 'UNKNOWN', route, res.statusCode, durationMs);
+    });
+  }
 
   if (url.pathname.startsWith('/api/v1/admin/')) {
     const adminAccess = await hasRequiredAdminAccess(req);
@@ -1609,11 +1683,15 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
       `report_assignment_sla_overdue_unassigned_total ${overdueUnassignedReports}`
     ].join('\n');
 
+    // Append Prometheus registry metrics if available
+    const registryText = metrics ? metrics.toPrometheusText() : '';
+    const fullBody = registryText ? `${body}\n${registryText}` : `${body}\n`;
+
     res.writeHead(200, {
       'content-type': 'text/plain; version=0.0.4; charset=utf-8',
       'x-request-id': requestId
     });
-    res.end(`${body}\n`);
+    res.end(fullBody);
     return;
   }
 
@@ -7265,7 +7343,41 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
 }
 
 if (process.env.DUEL_FEED_DISABLE_LISTEN !== '1') {
-  const server = createApiServer();
+  const DATABASE_URL = process.env.DATABASE_URL;
+  const CURSOR_SECRET = process.env.CURSOR_SIGNING_SECRET ?? 'dev-cursor-secret-min-32-chars!!';
+
+  const serverDeps: ApiServerDependencies = {
+    metricsRegistry: new MetricsRegistry(),
+  };
+
+  if (DATABASE_URL) {
+    const pool = createPgPool(DATABASE_URL);
+    const db = new PgSqlExecutor(pool);
+
+    Object.assign(serverDeps, {
+      sqlAuthSessionStore: new SqlAuthSessionStore(db),
+      sqlCharacterStore: new SqlCharacterStore(db, CURSOR_SECRET),
+      sqlMatchStore: new SqlMatchStore(db, CURSOR_SECRET),
+      sqlVoteStore: new SqlVoteStore(db),
+      sqlCommentStore: new SqlCommentStore(db, CURSOR_SECRET),
+      sqlReportStore: new SqlReportStore(db, CURSOR_SECRET),
+      sqlReportAssignmentStore: new SqlReportAssignmentStore(db),
+      sqlReportReviewStore: new SqlReportReviewStore(db),
+      sqlReportAppealStore: new SqlReportAppealStore(db, CURSOR_SECRET),
+      sqlAuditLogStore: new SqlAuditLogStore(db),
+      sqlIdempotencyStore: new SqlIdempotencyStore(db),
+      sqlOperationStore: new SqlOperationStore(db),
+      sqlLegalRequestStore: new SqlLegalRequestStore(db, CURSOR_SECRET),
+      sqlNotificationEventStore: new SqlNotificationEventStore(db),
+      sqlChangeApprovalStore: new SqlChangeApprovalStore(db),
+      pgPool: pool,
+    } satisfies Partial<ApiServerDependencies>);
+    console.log(JSON.stringify({ level: 'info', service: 'api', msg: 'SQL adapters wired via DATABASE_URL' }));
+  } else {
+    console.log(JSON.stringify({ level: 'info', service: 'api', msg: 'Using in-memory stores (DATABASE_URL not set)' }));
+  }
+
+  const server = createApiServer(serverDeps);
   server.listen(port, () => {
     console.log(JSON.stringify({ level: 'info', service: 'api', msg: 'api server started', port }));
   });

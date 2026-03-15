@@ -2,8 +2,8 @@ import type { MatchEvaluationFailureCode } from '../retry-policy.ts';
 
 export type AiEvaluationInput = {
   matchId: string;
-  leftCharacter: { id: string; name: string; coreStats: Record<string, number>; traits: Record<string, unknown> };
-  rightCharacter: { id: string; name: string; coreStats: Record<string, number>; traits: Record<string, unknown> };
+  leftCharacter: { id: string; name: string; summary?: string; coreStats: Record<string, number>; abilities?: string; fightingStyle?: string; weaknesses?: string; lore?: string; traits: Record<string, unknown> };
+  rightCharacter: { id: string; name: string; summary?: string; coreStats: Record<string, number>; abilities?: string; fightingStyle?: string; weaknesses?: string; lore?: string; traits: Record<string, unknown> };
   title: string;
   description: string | null;
 };

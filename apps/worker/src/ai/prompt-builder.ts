@@ -15,23 +15,34 @@ export function buildEvaluationPrompt(input: AiEvaluationInput): PromptPayload {
   }
 
   const system = [
-    'You are an impartial duel evaluator.',
-    'Given two characters and duel context, decide winner and explain briefly.',
-    'Return JSON only with shape: {"winner":"left|right|draw","reasoning":"string","scores":{"left":number,"right":number}}.',
-    'Scores should be in range 0..100 and consistent with the winner.'
+    'You are an impartial duel evaluator for original characters.',
+    'Analyze each character\'s abilities, fighting style, weaknesses, and lore to determine the match outcome.',
+    'Consider tactical matchups: a character\'s strengths may counter another\'s weaknesses.',
+    'Return JSON only: {"winner":"left|right|draw","reasoning":"string (2-4 sentences explaining the key factors)","scores":{"left":number,"right":number}}.',
+    'Scores: 0-100, reflecting overall combat effectiveness in this specific matchup.'
   ].join(' ');
 
-  const user = JSON.stringify(
-    {
-      matchId: input.matchId,
-      title: input.title,
-      description: input.description,
-      leftCharacter: input.leftCharacter,
-      rightCharacter: input.rightCharacter
-    },
-    null,
-    2
-  );
+  const formatCharacter = (c: typeof input.leftCharacter, side: string) => {
+    const parts = [`[${side}] ${c.name}`];
+    if (c.summary) parts.push(`Summary: ${c.summary}`);
+    if (c.abilities) parts.push(`Abilities: ${c.abilities}`);
+    if (c.fightingStyle) parts.push(`Fighting Style: ${c.fightingStyle}`);
+    if (c.weaknesses) parts.push(`Weaknesses: ${c.weaknesses}`);
+    if (c.lore) parts.push(`Lore: ${c.lore}`);
+    if (c.coreStats && Object.keys(c.coreStats).length > 0) {
+      parts.push(`Stats: ${Object.entries(c.coreStats).map(([k, v]) => `${k}=${v}`).join(', ')}`);
+    }
+    return parts.join('\n');
+  };
+
+  const user = [
+    `Match: ${input.title}`,
+    input.description ? `Context: ${input.description}` : '',
+    '',
+    formatCharacter(input.leftCharacter, 'LEFT'),
+    '',
+    formatCharacter(input.rightCharacter, 'RIGHT'),
+  ].filter(Boolean).join('\n');
 
   return { system, user };
 }

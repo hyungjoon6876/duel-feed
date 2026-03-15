@@ -8,7 +8,7 @@
 
 **Tech Stack:** Node.js 25, TypeScript, PostgreSQL 16, Redis 7, Prisma, BullMQ, Next.js 15, Tailwind CSS 4, Docker Compose
 
-**Revision:** v2 (2026-03-15) — Plan review에서 발견된 7개 Critical 이슈 반영
+**Revision:** v3 (2026-03-15) — v2 리뷰에서 발견된 6개 잔여 이슈 추가 반영
 
 ---
 
@@ -48,6 +48,12 @@ Phase 11: Production Infra & Release Gate    (Task 50-53)
 | Prometheus 메트릭 | FR-09 `/metrics` 구현 Task 추가 |
 | report_targets drift repair | FR-18 Task에 포함 |
 | FR-14 PII 익명화 | 다중 테이블 트랜잭션 + tombstone user Task 추가 |
+| FR-23 OAuth PKCE DB 연결 | 기존 SQL adapter를 실 콜백 플로우에 연결 + PKCE/state 검증 테스트 Task 추가 (v3) |
+| FR-05 댓글 상태 게이트 | 댓글 작성 시 match.status 검증 로직 명시 (v3) |
+| sp_transition 오류 수정 | `evaluation_failed→evaluating` 직접 전이 제거 (v3) |
+| FR-02 TOCTOU 소유권 검증 | CharacterStore.patch에 requestingUserId 추가 (v3) |
+| FR-16 댓글 이중 윈도우 | comment_write 버킷 1s+60s 이중 키 (v3) |
+| FR-18 cron 스케줄 | BullMQ repeatable jobs로 정리잡/drift repair 스케줄링 (v3) |
 
 ---
 
@@ -708,11 +714,17 @@ describe('SqlCharacterStore', () => {
     assert.equal(result.items.length, 2);
   });
 
-  it('patch updates fields', async () => {
+  it('patch updates fields with ownership guard', async () => {
     const updated = { id: 'c1', name: 'Updated', updated_at: new Date() };
     const store = new SqlCharacterStore(mockDb([updated]) as any);
-    const c = await store.patch('c1', { name: 'Updated' });
+    const c = await store.patch('c1', { name: 'Updated' }, { userId: 'u1', role: 'USER' });
     assert.equal(c?.name, 'Updated');
+  });
+
+  it('patch rejects non-owner USER', async () => {
+    const store = new SqlCharacterStore(mockDb() as any); // returns null = no match
+    const c = await store.patch('c1', { name: 'Hack' }, { userId: 'other', role: 'USER' });
+    assert.equal(c, null); // ownership WHERE clause filters out
   });
 });
 ```
@@ -800,7 +812,7 @@ export class SqlCharacterStore {
     return { items, nextCursor };
   }
 
-  async patch(id: string, fields: Partial<{ name: string; summary: string; avatarUrl: string; coreStats: Record<string, number>; traits: Record<string, unknown>; visibility: string }>) {
+  async patch(id: string, fields: Partial<{ name: string; summary: string; avatarUrl: string; coreStats: Record<string, number>; traits: Record<string, unknown>; visibility: string }>, actor: { userId: string; role: string }) {
     const sets: string[] = [];
     const params: unknown[] = [];
     let idx = 1;
@@ -817,8 +829,14 @@ export class SqlCharacterStore {
     sets.push(`updated_at = NOW()`);
     params.push(id);
 
+    // TOCTOU 방지: 소유권을 UPDATE WHERE 절에서 직접 검증 (PLAN.md §3.7 rule 2)
+    const ownerGuard = actor.role === 'MODERATOR' || actor.role === 'ADMIN'
+      ? '' // MODERATOR+ 는 타인 캐릭터 수정 가능
+      : ` AND creator_user_id = $${++idx}`;
+    if (ownerGuard) params.push(actor.userId);
+
     const row = await this.db.queryOne<CharacterRow>(
-      `UPDATE characters SET ${sets.join(', ')} WHERE id = $${idx} RETURNING *`,
+      `UPDATE characters SET ${sets.join(', ')} WHERE id = $${idx - (ownerGuard ? 1 : 0)}${ownerGuard} RETURNING *`,
       params
     );
     return row ? rowToCharacter(row) : null;
@@ -1880,8 +1898,9 @@ BEGIN
     (p_from = 'evaluating' AND p_to = 'evaluation_failed' AND p_has_error_code) OR
     (p_from IN ('evaluated', 'evaluation_failed') AND p_to = 'limited' AND p_open_report_count >= 3) OR
     (p_from = 'limited' AND p_to IN ('evaluated', 'evaluation_failed')) OR
-    (p_from IN ('evaluated', 'evaluation_failed', 'limited') AND p_to = 'archived') OR
-    (p_from = 'evaluation_failed' AND p_to = 'evaluating') -- re-evaluate
+    (p_from IN ('evaluated', 'evaluation_failed', 'limited') AND p_to = 'archived')
+    -- NOTE: evaluation_failed → evaluating 직접 전이 금지 (PLAN.md §7.3)
+    -- 재평가는 반드시 POST /admin/matches/:id/re-evaluate → queue enqueue 경유
   ) THEN
     RAISE EXCEPTION 'INVALID_STATE_TRANSITION:match' USING ERRCODE = '23514';
   END IF;
@@ -2655,4 +2674,169 @@ Task 50-53 (Prod Infra) ← v2 추가, 모든 Task 이후
 | Phase 9: Missing FRs + 보강 | 7 | 12 | 중간 |
 | Phase 10: Test Suite | 5 | 8 | 중간 |
 | Phase 11: Prod Infra & Gate | 4 | 6 | 중간 |
-| **합계** | **53+ Tasks** | **~120 files** | |
+| **합계** | **57 Tasks** | **~128 files** | |
+
+---
+
+## v3 추가 Tasks (리뷰 2차 반영)
+
+### Task 23a: FR-23 OAuth PKCE DB 연결 & 검증 테스트
+
+기존 `SqlOAuthStateAdapter`를 실 콜백 플로우에 연결하고 FR-23 전체 요구사항 검증.
+
+**Files:**
+- Modify: `apps/api/src/main.ts` (OAuth flow에 DB adapter 강제 연결)
+- Create: `apps/api/src/auth/oauth-pkce-e2e.test.ts`
+
+- [ ] **Step 1: main.ts에서 OAuthStateStore DB 연결 강제**
+
+`OAUTH_STATE_STORE_BACKEND=db`일 때 `SqlOAuthStateAdapter` 사용을 기본으로 설정. in-memory fallback은 dev 전용.
+
+- [ ] **Step 2: FR-23 검증 테스트 작성**
+
+```typescript
+describe('FR-23 OAuth PKCE', () => {
+  it('GET /auth/google/start creates state with ≥128-bit randomness + 10min TTL', async () => {
+    // state 파라미터 길이 ≥ 32 hex chars (128 bits)
+    // DB에 저장된 state의 expires_at이 ~10분 후
+  });
+
+  it('callback with invalid state → 401 UNAUTHORIZED', async () => { /* ... */ });
+
+  it('callback with expired state → 401 UNAUTHORIZED', async () => { /* ... */ });
+
+  it('callback reusing consumed state → 401 UNAUTHORIZED (single-use)', async () => { /* ... */ });
+
+  it('callback with PKCE verifier mismatch → 401 UNAUTHORIZED', async () => { /* ... */ });
+
+  it('callback success consumes state atomically', async () => {
+    // consumed_at이 설정되고 재사용 시 실패
+  });
+});
+```
+
+- [ ] **Step 3: 테스트 PASS 확인**
+- [ ] **Step 4: Commit**
+
+---
+
+### Task 11a: FR-05 댓글 작성 시 매치 상태 게이트
+
+댓글 작성 전 `matches.status` + `published_at` 검증.
+
+**Files:**
+- Modify: `apps/api/src/comments/comment-store-sql.ts` (또는 main.ts 핸들러)
+
+- [ ] **Step 1: create 메서드에 match 상태 검증 추가**
+
+```typescript
+// comment-store-sql.ts의 create() 내부
+async create(matchId: string, userId: string, content: string): Promise<...> {
+  // 매치 상태 확인: published_at이 있고 status가 허용 범위인지
+  const match = await this.db.queryOne<{ status: string; published_at: Date | null }>(
+    `SELECT status, published_at FROM matches WHERE id = $1`, [matchId]
+  );
+  if (!match) return { ok: false, code: 'NOT_FOUND' };
+  if (!match.published_at) return { ok: false, code: 'INVALID_STATE_TRANSITION' };
+  if (['limited', 'archived', 'draft', 'evaluating'].includes(match.status)) {
+    return { ok: false, code: 'INVALID_STATE_TRANSITION' };
+  }
+  // INSERT comment
+}
+```
+
+- [ ] **Step 2: 테스트 추가**
+
+```typescript
+it('댓글 작성: evaluating 매치 → 409 INVALID_STATE_TRANSITION', ...);
+it('댓글 작성: limited 매치 → 409 INVALID_STATE_TRANSITION', ...);
+it('댓글 작성: published evaluated 매치 → 201', ...);
+```
+
+- [ ] **Step 3: Commit**
+
+---
+
+### Task 15b: FR-16 댓글 이중 윈도우 Rate Limit
+
+`comment_write` 버킷이 1초 + 60초 두 윈도우를 동시에 검사.
+
+**Files:**
+- Modify: `apps/api/src/rate-limit/rate-limiter-redis.ts`
+
+- [ ] **Step 1: 이중 키 Lua 스크립트**
+
+```lua
+-- DUAL_WINDOW_SCRIPT
+local key_sec = KEYS[1]   -- rl:comment_write:{userId}:1s
+local key_min = KEYS[2]   -- rl:comment_write:{userId}:60s
+local limit_sec = tonumber(ARGV[1])  -- 3
+local limit_min = tonumber(ARGV[2])  -- 30
+
+local cur_sec = redis.call('INCR', key_sec)
+if cur_sec == 1 then redis.call('EXPIRE', key_sec, 1) end
+
+local cur_min = redis.call('INCR', key_min)
+if cur_min == 1 then redis.call('EXPIRE', key_min, 60) end
+
+if cur_sec > limit_sec then return {0, 1}  end   -- blocked, retry in 1s
+if cur_min > limit_min then return {0, 60} end   -- blocked, retry in 60s
+return {1, 0}                                      -- allowed
+```
+
+- [ ] **Step 2: RateLimiter에 dualWindow 메서드 추가**
+- [ ] **Step 3: Task 22의 comment_write 연결 부분에서 dualWindow 호출**
+- [ ] **Step 4: 테스트: 3회/1초 초과 차단 + 30회/60초 초과 차단**
+- [ ] **Step 5: Commit**
+
+---
+
+### Task 40d: FR-18 BullMQ Repeatable Jobs로 Cron 스케줄 등록
+
+retention cleanup(일 1회)과 report_targets drift repair(10분 주기)를 Worker에서 자동 실행.
+
+**Files:**
+- Modify: `apps/worker/src/main.ts`
+- Create: `apps/worker/src/cron/repeatable-jobs.ts`
+- Create: `apps/worker/src/cron/repeatable-jobs.test.ts`
+
+- [ ] **Step 1: repeatable job 등록 함수 작성**
+
+```typescript
+// apps/worker/src/cron/repeatable-jobs.ts
+import { Queue } from 'bullmq';
+
+export async function registerRepeatableJobs(connection: object, prefix: string, envSuffix: string) {
+  const maintenanceQueue = new Queue(`${prefix}:maintenance:${envSuffix}`, { connection });
+
+  // 매일 KST 03:00 (UTC 18:00) 실행
+  await maintenanceQueue.upsertJobScheduler(
+    'retention-cleanup',
+    { pattern: '0 18 * * *' },  // UTC cron
+    { name: 'retention-cleanup', data: { type: 'retention_cleanup' } }
+  );
+
+  // 10분 주기 실행
+  await maintenanceQueue.upsertJobScheduler(
+    'report-targets-drift-repair',
+    { every: 10 * 60 * 1000 },  // 10분
+    { name: 'report-targets-drift', data: { type: 'report_targets_drift_repair' } }
+  );
+
+  return maintenanceQueue;
+}
+```
+
+- [ ] **Step 2: main.ts에서 startWorker() 내에 호출**
+
+```typescript
+const maintenanceQueue = await registerRepeatableJobs(redisConnection, queuePrefix, envSuffix);
+// graceful shutdown에 maintenanceQueue.close() 추가
+```
+
+- [ ] **Step 3: maintenance 큐 핸들러 작성**
+
+Task 40 (retention cleanup)의 SQL을 실행하는 핸들러 + Task 40c (drift repair)의 SQL.
+
+- [ ] **Step 4: 테스트: 스케줄 등록 확인**
+- [ ] **Step 5: Commit**

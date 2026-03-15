@@ -1,0 +1,38 @@
+{
+  "name": "duel-feed-monorepo",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@10.6.0",
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev --parallel",
+    "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "env:validate": "bash scripts/ops/env-validate.sh",
+    "db:migrate:diff:init": "packages/db/node_modules/.bin/prisma migrate diff --from-empty --to-schema-datamodel packages/db/prisma/schema.prisma --script",
+    "db:verify:guardrails": "echo 'Run with DB configured: psql \"$DATABASE_URL\" -f packages/db/prisma/verify-guardrails.sql'",
+    "ops:retention-cleanup": "bash scripts/ops/retention-cleanup.sh --dry-run",
+    "ops:report-target-repair": "bash scripts/ops/repair-report-target-drift.sh --dry-run",
+    "ops:legal-docs-gate": "bash scripts/ops/legal-docs-gate.sh",
+    "ops:compliance-gate": "bash scripts/ops/compliance-gate.sh",
+    "ops:release-gate": "bash scripts/ops/release-gate.sh",
+    "security:test:log-redaction": "bash scripts/security/log-redaction-check.test.sh",
+    "ops:test:compliance-gate": "bash scripts/ops/compliance-gate.test.sh",
+    "ops:test:env-drift-check": "bash scripts/ops/env-drift-check.test.sh",
+    "ops:test:queue-replay": "bash scripts/ops/queue-replay.test.sh",
+    "ops:test:backup-restore": "bash scripts/ops/backup-restore.test.sh",
+    "ops:test:worker-bullmq-smoke": "bash scripts/ops/worker-bullmq-smoke.test.sh",
+    "ops:test:fr-status-gate": "bash scripts/ops/fr-status-gate.test.sh",
+    "ops:test:api-quality-gate": "bash scripts/ops/api-quality-gate.test.sh",
+    "ops:test:recovery-verify": "bash scripts/ops/recovery-verify.test.sh",
+    "ops:test:retention-cleanup": "bash scripts/ops/retention-cleanup.test.sh",
+    "ops:worker-bullmq-smoke": "bash scripts/ops/worker-bullmq-smoke.sh",
+    "ops:api-quality-gate": "bash scripts/ops/api-quality-gate.sh",
+    "ops:backup-verify": "bash scripts/ops/backup-verify.sh --dry-run",
+    "ops:recovery-verify": "bash scripts/ops/recovery-verify.sh"
+  },
+  "devDependencies": {
+    "turbo": "^2.5.0",
+    "typescript": "^5.7.3"
+  }
+}

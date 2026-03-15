@@ -1,0 +1,13 @@
+{
+  "name": "@duel-feed/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node src/main.js",
+    "build": "node scripts/build.mjs",
+    "typecheck": "node --check src/main.js && node --check src/main.test.js",
+    "lint": "node --check src/main.js && node --check src/main.test.js",
+    "test": "node --test src/main.test.js"
+  }
+}

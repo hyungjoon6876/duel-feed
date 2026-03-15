@@ -1,0 +1,16 @@
+{
+  "name": "@duel-feed/db",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "echo 'db package: prisma schema only'",
+    "typecheck": "echo 'db package: no ts'",
+    "lint": "prisma validate",
+    "migrate:diff:init": "prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script",
+    "verify:guardrails": "echo 'Run against target DB: psql \"$DATABASE_URL\" -f prisma/verify-guardrails.sql'"
+  },
+  "devDependencies": {
+    "prisma": "^6.4.1"
+  }
+}

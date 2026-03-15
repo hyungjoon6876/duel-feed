@@ -1,0 +1,16 @@
+title = "duel-feed-monorepo gitleaks config"
+
+[allowlist]
+description = "Allow fake/example secrets in templates and tests"
+paths = [
+  '''^env/\.env\..*\.example$''',
+  '''^docs/''',
+  '''^artifacts/'''
+]
+regexes = [
+  '''integration-ai-key''',
+  '''postgresql://integration''',
+  '''redis://integration''',
+  '''x{32}''',
+  '''y{32}'''
+]

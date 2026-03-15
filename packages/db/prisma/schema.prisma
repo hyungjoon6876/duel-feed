@@ -1,0 +1,508 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  USER
+  CREATOR
+  MODERATOR
+  ADMIN
+}
+
+enum UserStatus {
+  active
+  suspended
+  deleted
+}
+
+enum MatchStatus {
+  draft
+  evaluating
+  evaluated
+  evaluation_failed
+  limited
+  archived
+}
+
+enum CommentStatus {
+  visible
+  hidden_by_report
+  deleted
+}
+
+enum ReportStatus {
+  open
+  in_review
+  dismissed
+  action_taken
+  escalated
+}
+
+enum ReportType {
+  copyright
+  harassment
+  spam
+  other
+}
+
+enum VoteSide {
+  left
+  right
+}
+
+enum ModAction {
+  limit
+  hide
+  restore
+  suspend_user
+  warn_user
+  archive
+  appeal_review
+}
+
+model User {
+  id               String      @id @default(uuid()) @db.Uuid
+  oauthProvider    String      @default("google") @map("oauth_provider")
+  oauthSubject     String      @map("oauth_subject")
+  email            String      @unique @db.Citext
+  displayName      String      @map("display_name") @db.VarChar(40)
+  role             UserRole    @default(USER)
+  status           UserStatus  @default(active)
+  isPrivacyOfficer Boolean     @default(false) @map("is_privacy_officer")
+  legalHoldUntil   DateTime?   @map("legal_hold_until") @db.Timestamptz(6)
+  lastLoginAt      DateTime?   @map("last_login_at") @db.Timestamptz(6)
+  createdAt        DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  sessions            AuthSession[]
+  createdCharacters   Character[]          @relation("CharacterCreator")
+  createdMatches      Match[]              @relation("MatchCreator")
+  votes               Vote[]
+  comments            Comment[]
+  reportsAuthored     Report[]             @relation("ReportAuthor")
+  reportsResolved     Report[]             @relation("ReportResolver")
+  moderationActions   ModerationAction[]   @relation("ModerationActor")
+  reportReviews       ReportReview[]       @relation("ReportReviewActor")
+  reportAppeals       ReportAppeal[]       @relation("ReportAppealActor")
+  appealReviewed      ReportAppeal[]       @relation("ReportAppealReviewer")
+  legalRequestsHandled LegalRequest[]      @relation("LegalRequestHandler")
+  operationsRequested BackgroundOperation[] @relation("OperationRequester")
+  reportAssignments   ReportAssignment[]   @relation("AssignmentAssignee")
+  reportAssignmentsBy ReportAssignment[]   @relation("AssignmentBy")
+  changeApprovalsRequested AdminChangeApproval[] @relation("ChangeRequestedBy")
+  changeApprovalsApproved  AdminChangeApproval[] @relation("ChangeApprovedBy")
+  notificationEvents  NotificationEvent[]
+
+  @@unique([oauthProvider, oauthSubject])
+  @@index([role])
+  @@index([status])
+  @@index([isPrivacyOfficer])
+  @@index([legalHoldUntil])
+  @@index([createdAt(sort: Desc)])
+  @@map("users")
+}
+
+model ServicePrincipal {
+  id            String   @id @default(uuid()) @db.Uuid
+  name          String   @unique @db.VarChar(80)
+  role          String
+  status        String   @default("active")
+  lastRotatedAt DateTime @default(now()) @map("last_rotated_at") @db.Timestamptz(6)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([status])
+  @@index([lastRotatedAt(sort: Desc)])
+  @@map("service_principals")
+}
+
+model AuthSession {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  refreshTokenHash String    @unique @map("refresh_token_hash")
+  userAgent        String?   @map("user_agent")
+  ipHash           String?   @map("ip_hash")
+  expiresAt        DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt        DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@map("auth_sessions")
+}
+
+model OauthState {
+  id               String    @id @default(uuid()) @db.Uuid
+  stateHash        String    @unique @map("state_hash") @db.Char(64)
+  pkceVerifierHash String    @map("pkce_verifier_hash") @db.Char(64)
+  redirectUri      String    @map("redirect_uri")
+  expiresAt        DateTime  @map("expires_at") @db.Timestamptz(6)
+  consumedAt       DateTime? @map("consumed_at") @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([expiresAt])
+  @@index([consumedAt])
+  @@map("oauth_states")
+}
+
+model Character {
+  id                  String   @id @default(uuid()) @db.Uuid
+  creatorUserId       String   @map("creator_user_id") @db.Uuid
+  name                String   @db.VarChar(60)
+  summary             String   @db.VarChar(300)
+  avatarUrl           String   @map("avatar_url")
+  coreStats           Json     @map("core_stats")
+  traits              Json     @default("{}")
+  meta                Json     @default("{}")
+  isOriginalConfirmed Boolean  @map("is_original_confirmed")
+  visibility          String
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  creator     User    @relation("CharacterCreator", fields: [creatorUserId], references: [id])
+  leftMatches  Match[] @relation("MatchLeftCharacter")
+  rightMatches Match[] @relation("MatchRightCharacter")
+
+  @@index([creatorUserId])
+  @@index([visibility, createdAt(sort: Desc)])
+  @@map("characters")
+}
+
+model Match {
+  id                 String      @id @default(uuid()) @db.Uuid
+  createdByUserId    String      @map("created_by_user_id") @db.Uuid
+  leftCharacterId    String      @map("left_character_id") @db.Uuid
+  rightCharacterId   String      @map("right_character_id") @db.Uuid
+  status             MatchStatus @default(evaluating)
+  title              String      @db.VarChar(120)
+  description        String?
+  aiResult           Json?       @map("ai_result")
+  evaluationErrorCode String?    @map("evaluation_error_code")
+  evaluationAttempts Int         @default(0) @map("evaluation_attempts")
+  evaluatedAt        DateTime?   @map("evaluated_at") @db.Timestamptz(6)
+  publishedAt        DateTime?   @map("published_at") @db.Timestamptz(6)
+  limitedAt          DateTime?   @map("limited_at") @db.Timestamptz(6)
+  archivedAt         DateTime?   @map("archived_at") @db.Timestamptz(6)
+  createdAt          DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  creator        User                @relation("MatchCreator", fields: [createdByUserId], references: [id])
+  leftCharacter  Character           @relation("MatchLeftCharacter", fields: [leftCharacterId], references: [id])
+  rightCharacter Character           @relation("MatchRightCharacter", fields: [rightCharacterId], references: [id])
+  votes          Vote[]
+  comments       Comment[]
+
+  @@index([status, createdAt(sort: Desc)])
+  @@index([publishedAt(sort: Desc)])
+  @@index([createdByUserId, createdAt(sort: Desc)])
+  @@map("matches")
+}
+
+model Vote {
+  id        String   @id @default(uuid()) @db.Uuid
+  matchId   String   @map("match_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  side      VoteSide
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  match Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id])
+
+  @@unique([matchId, userId])
+  @@index([matchId, side])
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("votes")
+}
+
+model Comment {
+  id          String        @id @default(uuid()) @db.Uuid
+  matchId     String        @map("match_id") @db.Uuid
+  userId      String        @map("user_id") @db.Uuid
+  content     String        @db.VarChar(1000)
+  status      CommentStatus @default(visible)
+  reportCount Int           @default(0) @map("report_count")
+  deletedAt   DateTime?     @map("deleted_at") @db.Timestamptz(6)
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  match Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id])
+
+  @@index([matchId, createdAt(sort: Asc)])
+  @@index([status, matchId])
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("comments")
+}
+
+model Report {
+  id               String       @id @default(uuid()) @db.Uuid
+  reporterUserId   String       @map("reporter_user_id") @db.Uuid
+  targetType       String       @map("target_type")
+  targetId         String       @map("target_id") @db.Uuid
+  type             ReportType
+  reason           String       @db.VarChar(1000)
+  status           ReportStatus @default(open)
+  resolutionNote   String?      @map("resolution_note") @db.VarChar(1000)
+  resolvedByUserId String?      @map("resolved_by_user_id") @db.Uuid
+  resolvedAt       DateTime?    @map("resolved_at") @db.Timestamptz(6)
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  reporter    User               @relation("ReportAuthor", fields: [reporterUserId], references: [id])
+  resolver    User?              @relation("ReportResolver", fields: [resolvedByUserId], references: [id])
+  reviews     ReportReview[]
+  appeals     ReportAppeal[]
+  assignments ReportAssignment[]
+
+  @@unique([reporterUserId, targetType, targetId, type])
+  @@index([status, createdAt(sort: Asc)])
+  @@index([targetType, targetId])
+  @@index([targetType, targetId, status])
+  @@map("reports")
+}
+
+model ReportAssignment {
+  id               String    @id @default(uuid()) @db.Uuid
+  reportId         String    @map("report_id") @db.Uuid
+  assigneeUserId   String    @map("assignee_user_id") @db.Uuid
+  assignedByUserId String?   @map("assigned_by_user_id") @db.Uuid
+  queuePriority    String    @default("normal") @map("queue_priority")
+  reason           String    @db.VarChar(500)
+  unassignedAt     DateTime? @map("unassigned_at") @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  report     Report @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  assignee   User   @relation("AssignmentAssignee", fields: [assigneeUserId], references: [id])
+  assignedBy User?  @relation("AssignmentBy", fields: [assignedByUserId], references: [id])
+
+  @@index([assigneeUserId, unassignedAt, createdAt(sort: Asc)])
+  @@index([reportId, createdAt(sort: Desc)])
+  @@index([queuePriority, createdAt(sort: Asc)])
+  @@map("report_assignments")
+}
+
+model ReportReview {
+  id             String       @id @default(uuid()) @db.Uuid
+  reportId       String       @map("report_id") @db.Uuid
+  reviewerUserId String       @map("reviewer_user_id") @db.Uuid
+  fromStatus     ReportStatus @map("from_status")
+  toStatus       ReportStatus @map("to_status")
+  decision       String
+  action         ModAction?
+  note           String       @db.VarChar(1000)
+  evidenceUrls   Json         @default("[]") @map("evidence_urls")
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  report   Report @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  reviewer User   @relation("ReportReviewActor", fields: [reviewerUserId], references: [id])
+
+  @@index([reportId, createdAt(sort: Desc)])
+  @@index([reviewerUserId, createdAt(sort: Desc)])
+  @@map("report_reviews")
+}
+
+model ReportAppeal {
+  id               String    @id @default(uuid()) @db.Uuid
+  reportId         String    @map("report_id") @db.Uuid
+  appellantUserId  String    @map("appellant_user_id") @db.Uuid
+  reason           String    @db.VarChar(1000)
+  evidenceUrls     Json      @default("[]") @map("evidence_urls")
+  status           String    @default("submitted")
+  reviewedByUserId String?   @map("reviewed_by_user_id") @db.Uuid
+  reviewNote       String?   @map("review_note") @db.VarChar(1000)
+  reviewedAt       DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  report      Report @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  appellant   User   @relation("ReportAppealActor", fields: [appellantUserId], references: [id])
+  reviewedBy  User?  @relation("ReportAppealReviewer", fields: [reviewedByUserId], references: [id])
+
+  @@unique([reportId, appellantUserId])
+  @@index([status, createdAt(sort: Asc)])
+  @@index([appellantUserId, createdAt(sort: Desc)])
+  @@map("report_appeals")
+}
+
+model ReportAppealReview {
+  id             String   @id @default(uuid()) @db.Uuid
+  appealId       String   @map("appeal_id") @db.Uuid
+  reportId       String   @map("report_id") @db.Uuid
+  reviewerUserId String   @map("reviewer_user_id") @db.Uuid
+  decision       String
+  action         String   @default("none")
+  note           String   @db.VarChar(1000)
+  evidenceUrls   Json     @default("[]") @map("evidence_urls")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  appeal   ReportAppeal @relation(fields: [appealId], references: [id], onDelete: Cascade)
+  report   Report       @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  reviewer User         @relation("ReportAppealReviewActor", fields: [reviewerUserId], references: [id])
+
+  @@index([appealId, createdAt(sort: Desc)])
+  @@index([reportId, createdAt(sort: Desc)])
+  @@index([reviewerUserId, createdAt(sort: Desc)])
+  @@map("report_appeal_reviews")
+}
+
+model ReportTarget {
+  targetType            String   @map("target_type")
+  targetId              String   @map("target_id") @db.Uuid
+  openCount             Int      @default(0) @map("open_count")
+  inReviewCount         Int      @default(0) @map("in_review_count")
+  totalCount            Int      @default(0) @map("total_count")
+  distinctReporterCount Int      @default(0) @map("distinct_reporter_count")
+  lastReportedAt        DateTime @default(now()) @map("last_reported_at") @db.Timestamptz(6)
+
+  @@id([targetType, targetId])
+  @@index([targetType, distinctReporterCount(sort: Desc), lastReportedAt(sort: Desc)])
+  @@map("report_targets")
+}
+
+model DailyPermission {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  actionType String   @map("action_type")
+  actionDate DateTime @map("action_date") @db.Date
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([userId, actionType, actionDate])
+  @@map("daily_permissions")
+}
+
+model ModerationAction {
+  id              String   @id @default(uuid()) @db.Uuid
+  moderatorUserId String   @map("moderator_user_id") @db.Uuid
+  targetType      String   @map("target_type")
+  targetId        String   @map("target_id") @db.Uuid
+  action          ModAction
+  reason          String   @db.VarChar(1000)
+  metadata        Json     @default("{}")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  moderator User @relation("ModerationActor", fields: [moderatorUserId], references: [id])
+
+  @@index([targetType, targetId])
+  @@index([createdAt(sort: Desc)])
+  @@map("moderation_actions")
+}
+
+model LegalRequest {
+  id                 String    @id @default(uuid()) @db.Uuid
+  requestType        String    @map("request_type")
+  requester          String
+  targetType         String    @map("target_type")
+  targetId           String?   @map("target_id") @db.Uuid
+  status             String
+  note               String?
+  legalHold          Boolean   @default(false) @map("legal_hold")
+  legalHoldExpiresAt DateTime? @map("legal_hold_expires_at") @db.Timestamptz(6)
+  handledByUserId    String?   @map("handled_by_user_id") @db.Uuid
+  dueAt              DateTime? @map("due_at") @db.Timestamptz(6)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  handledBy User? @relation("LegalRequestHandler", fields: [handledByUserId], references: [id])
+
+  @@index([requestType, status])
+  @@index([createdAt(sort: Desc)])
+  @@index([dueAt])
+  @@index([status, dueAt])
+  @@index([legalHold, legalHoldExpiresAt])
+  @@map("legal_requests")
+}
+
+model NotificationEvent {
+  id              String   @id @default(uuid()) @db.Uuid
+  eventType       String   @map("event_type")
+  recipientUserId String?  @map("recipient_user_id") @db.Uuid
+  channel         String
+  payload         Json
+  payloadHash     String   @map("payload_hash") @db.Char(64)
+  dedupeKey       String   @unique @map("dedupe_key") @db.VarChar(160)
+  status          String   @default("pending")
+  attemptCount    Int      @default(0) @map("attempt_count")
+  nextAttemptAt   DateTime? @map("next_attempt_at") @db.Timestamptz(6)
+  lastError       String?  @map("last_error")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  recipient User? @relation(fields: [recipientUserId], references: [id])
+
+  @@index([status, nextAttemptAt])
+  @@index([recipientUserId, createdAt(sort: Desc)])
+  @@index([eventType, createdAt(sort: Desc)])
+  @@index([payloadHash])
+  @@map("notification_events")
+}
+
+model IdempotencyKey {
+  id             String   @id @default(uuid()) @db.Uuid
+  scope          String
+  idempotencyKey String   @map("idempotency_key") @db.VarChar(128)
+  requestHash    String   @map("request_hash") @db.Char(64)
+  responseStatus Int      @map("response_status")
+  responseBody   Json     @map("response_body")
+  resourceId     String?  @map("resource_id") @db.Uuid
+  expiresAt      DateTime @map("expires_at") @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([scope, idempotencyKey])
+  @@index([expiresAt])
+  @@map("idempotency_keys")
+}
+
+model BackgroundOperation {
+  id                String    @id @default(uuid()) @db.Uuid
+  operationType     String    @map("operation_type")
+  status            String    @default("queued")
+  resourceType      String    @map("resource_type")
+  resourceId        String    @map("resource_id") @db.Uuid
+  requestedByUserId String    @map("requested_by_user_id") @db.Uuid
+  reason            String    @db.VarChar(1000)
+  progress          Int       @default(0)
+  result            Json?
+  errorCode         String?   @map("error_code")
+  errorMessage      String?   @map("error_message")
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  completedAt       DateTime? @map("completed_at") @db.Timestamptz(6)
+
+  requestedBy User @relation("OperationRequester", fields: [requestedByUserId], references: [id])
+
+  @@index([requestedByUserId, createdAt(sort: Desc)])
+  @@index([resourceType, resourceId, createdAt(sort: Desc)])
+  @@index([status, createdAt(sort: Asc)])
+  @@map("background_operations")
+}
+
+model AdminChangeApproval {
+  id                String    @id @default(uuid()) @db.Uuid
+  changeId          String    @unique @map("change_id") @db.VarChar(64)
+  targetType        String    @map("target_type")
+  targetId          String?   @map("target_id") @db.Uuid
+  requestedByUserId String    @map("requested_by_user_id") @db.Uuid
+  approvedByUserId  String?   @map("approved_by_user_id") @db.Uuid
+  approvalTokenHash String    @unique @map("approval_token_hash") @db.Char(64)
+  status            String    @default("pending")
+  reason            String    @db.VarChar(1000)
+  expiresAt         DateTime  @map("expires_at") @db.Timestamptz(6)
+  approvedAt        DateTime? @map("approved_at") @db.Timestamptz(6)
+  consumedAt        DateTime? @map("consumed_at") @db.Timestamptz(6)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  requestedBy User  @relation("ChangeRequestedBy", fields: [requestedByUserId], references: [id])
+  approvedBy  User? @relation("ChangeApprovedBy", fields: [approvedByUserId], references: [id])
+
+  @@index([status, expiresAt(sort: Asc)])
+  @@index([requestedByUserId, createdAt(sort: Desc)])
+  @@index([approvedByUserId, createdAt(sort: Desc)])
+  @@map("admin_change_approvals")
+}

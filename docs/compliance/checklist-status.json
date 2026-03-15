@@ -1,0 +1,55 @@
+{
+  "lastUpdated": "2026-03-12T12:26:00Z",
+  "items": [
+    {
+      "itemId": "SEC-ACCESS-ADMIN",
+      "status": "pass",
+      "severity": "blocker",
+      "owner": "Security",
+      "updatedAt": "2026-03-12T12:26:00Z",
+      "evidence": "apps/api/src/main.ts, apps/api/src/admin-api.integration.test.ts",
+      "notes": "Admin routes now fail closed when CLOUDFLARE_ACCESS_AUD is configured, reject future-issued iat claims, enforce optional issuer checks, verify RS256 signatures via single PEM / kid-mapped PEM set / JWKS, and cover JWKS cache, rotation, empty-set, upstream failure, and timeout regressions.",
+      "next_review_at": "2026-04-11T00:00:00Z"
+    },
+    {
+      "itemId": "SEC-SECRET-SCAN",
+      "status": "in_progress",
+      "severity": "high",
+      "owner": "Backend",
+      "updatedAt": "2026-03-05T07:20:00Z",
+      "evidence": ".github/workflows/security-secrets.yml, .gitleaks.toml, scripts/security/log-redaction-check.sh",
+      "notes": "Secret scan workflow and gitleaks config added; waiting first CI run evidence.",
+      "next_review_at": "2026-03-15T00:00:00Z"
+    },
+    {
+      "itemId": "LEGAL-DMCA-CHANNEL",
+      "status": "pass",
+      "severity": "high",
+      "owner": "Admin",
+      "updatedAt": "2026-03-05T04:30:00Z",
+      "evidence": "docs/legal/dmca-policy.md",
+      "notes": "DMCA intake email and SLA (24h ack / 72h first action) documented",
+      "next_review_at": "2026-06-03T00:00:00Z"
+    },
+    {
+      "itemId": "COMPLIANCE-DOC-REVIEW",
+      "status": "pass",
+      "severity": "medium",
+      "owner": "Privacy Officer",
+      "updatedAt": "2026-03-05T04:30:00Z",
+      "evidence": "docs/legal/terms-of-service.md, docs/legal/privacy-policy.md, docs/legal/community-guidelines.md",
+      "notes": "Public legal docs published with lastReviewedAt metadata",
+      "next_review_at": "2026-06-03T00:00:00Z"
+    },
+    {
+      "itemId": "SEC-RBAC-E2E",
+      "status": "pass",
+      "severity": "high",
+      "owner": "Backend",
+      "updatedAt": "2026-03-05T07:20:00Z",
+      "evidence": "apps/api/src/rbac-e2e.integration.test.ts, apps/api/package.json",
+      "notes": "RBAC integration matrix test added for USER/MODERATOR/ADMIN boundary checks.",
+      "next_review_at": "2026-04-04T00:00:00Z"
+    }
+  ]
+}

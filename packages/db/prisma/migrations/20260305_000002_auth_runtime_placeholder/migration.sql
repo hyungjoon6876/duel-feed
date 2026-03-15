@@ -1,0 +1,3 @@
+-- Placeholder migration for FR-01/FR-23 auth persistence runtime wiring.
+-- Schema tables (users/auth_sessions/oauth_states) already exist in 20260305_000001_init.
+-- TODO: add DB-runtime specific backfill/constraints when API adopts a concrete DB query adapter.

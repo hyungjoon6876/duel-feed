@@ -1,0 +1,34 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+*.tsbuildinfo
+
+# Turbo cache
+.turbo/
+
+# Environment (examples are tracked)
+.env
+.env.local
+.env.*.local
+env/.env
+env/.env.*
+!env/.env.*.example
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+
+# Prisma
+packages/db/prisma/*.db
+packages/db/prisma/*.db-journal
+
+# Artifacts (generated, not source)
+artifacts/
+
+# Logs
+*.log

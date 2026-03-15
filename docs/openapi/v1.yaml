@@ -1,0 +1,1508 @@
+openapi: 3.1.0
+info:
+  title: Duel Feed API
+  version: 0.1.0-draft
+  description: >-
+    MVP API draft from PLAN.md SSOT. This file is a starter contract and should be generated
+    from DTO/Zod in later cycles.
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+tags:
+  - name: Auth
+  - name: Matches
+  - name: Votes
+  - name: Reports
+  - name: Operations
+paths:
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      operationId: auth.refresh
+      summary: Rotate refresh session and issue access token
+      security: []
+      responses:
+        '200':
+          description: Access token issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessTokenResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '429':
+          $ref: '#/components/responses/RateLimitedError'
+
+  /matches:
+    post:
+      tags: [Matches]
+      operationId: matches.create
+      summary: Create match (CREATOR+)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMatchRequest'
+      responses:
+        '201':
+          description: Match created in evaluating status
+          headers:
+            Idempotency-Replayed:
+              schema: { type: boolean }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateMatchResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          description: Daily limit exceeded or idempotency conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/RateLimitedError'
+
+  /matches/{id}/votes:
+    post:
+      tags: [Votes]
+      operationId: votes.create
+      summary: Submit vote for a match
+      parameters:
+        - $ref: '#/components/parameters/MatchId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateVoteRequest'
+      responses:
+        '201':
+          description: Vote accepted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateVoteResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/AccountRestrictedError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          description: Already voted or match not open
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/RateLimitedError'
+
+  /reports:
+    post:
+      tags: [Reports]
+      operationId: reports.create
+      summary: Report character/comment/match
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateReportRequest'
+      responses:
+        '201':
+          description: Report accepted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateReportResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          description: Duplicate report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/RateLimitedError'
+
+  /reports/{reportId}/appeal:
+    post:
+      tags: [Reports]
+      operationId: reports.appeal.create
+      summary: Submit a one-time appeal for a report action
+      parameters:
+        - $ref: '#/components/parameters/ReportId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAppealRequest'
+      responses:
+        '202':
+          description: Appeal accepted and queued for review
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateAppealResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          description: Appeal already submitted, expired, or report not appealable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/RateLimitedError'
+    get:
+      tags: [Reports]
+      operationId: reports.appeal.get
+      summary: Read appeal detail for the current report owner
+      parameters:
+        - $ref: '#/components/parameters/ReportId'
+      responses:
+        '200':
+          description: Appeal detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportAppealDetailResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /admin/reports:
+    get:
+      tags: [Reports]
+      operationId: admin.reports.list
+      summary: List reports with moderator filters
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [open, in_review, dismissed, action_taken, escalated]
+        - name: targetType
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [character, comment, match]
+        - name: createdFrom
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: createdTo
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Report queue slice
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportListResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+  /admin/reports/{reportId}/assign:
+    get:
+      tags: [Reports]
+      operationId: admin.reports.assignments.get
+      summary: Get append-only assignment history for a report
+      parameters:
+        - $ref: '#/components/parameters/ReportId'
+      responses:
+        '200':
+          description: Assignment history
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportAssignmentHistoryResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+    post:
+      tags: [Reports]
+      operationId: admin.reports.assignments.create
+      summary: Assign or reassign a report to a moderator/admin
+      parameters:
+        - $ref: '#/components/parameters/ReportId'
+        - $ref: '#/components/parameters/ConfirmAction'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssignReportRequest'
+      responses:
+        '200':
+          description: Report assigned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssignReportResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          description: Assignee capacity exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '412':
+          $ref: '#/components/responses/PreconditionRequiredError'
+        '429':
+          $ref: '#/components/responses/RateLimitedError'
+
+  /admin/reports/{reportId}/review:
+    get:
+      tags: [Reports]
+      operationId: admin.reports.reviews.get
+      summary: Get append-only review history for a report
+      parameters:
+        - $ref: '#/components/parameters/ReportId'
+      responses:
+        '200':
+          description: Review history
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportReviewHistoryResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+    post:
+      tags: [Reports]
+      operationId: admin.reports.reviews.create
+      summary: Review a report and apply moderation action
+      parameters:
+        - $ref: '#/components/parameters/ReportId'
+        - $ref: '#/components/parameters/ConfirmAction'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewReportRequest'
+      responses:
+        '200':
+          description: Report reviewed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewReportResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          description: Report cannot be reviewed in current state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '412':
+          $ref: '#/components/responses/PreconditionRequiredError'
+        '429':
+          $ref: '#/components/responses/RateLimitedError'
+
+  /admin/appeals:
+    get:
+      tags: [Reports]
+      operationId: admin.appeals.list
+      summary: List appeals for admin review
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [submitted, accepted, rejected]
+        - name: reportStatus
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [action_taken, escalated]
+        - name: sourceReportStatus
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [action_taken, escalated]
+        - name: reportTargetType
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [character, comment, match]
+        - name: reportType
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [copyright, harassment, spam, other]
+        - name: reviewAction
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [restore, warn_user, suspend_user, archive, none]
+        - name: reportId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: operationId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: submitAuditId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: reviewAuditId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: appellantUserId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: reviewedByUserId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: createdFrom
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: createdTo
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: reviewedFrom
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: reviewedTo
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: reportResolvedFrom
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: reportResolvedTo
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Appeal list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminAppealListResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+  /admin/appeals/{appealId}/review:
+    post:
+      tags: [Reports]
+      operationId: admin.appeals.review
+      summary: Accept or reject a submitted appeal
+      parameters:
+        - $ref: '#/components/parameters/AppealId'
+        - $ref: '#/components/parameters/ConfirmAction'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewAppealRequest'
+      responses:
+        '200':
+          description: Appeal reviewed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewAppealResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          description: Appeal cannot be reviewed in current state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '412':
+          $ref: '#/components/responses/PreconditionRequiredError'
+        '429':
+          $ref: '#/components/responses/RateLimitedError'
+
+  /admin/appeals/{appealId}/reviews:
+    get:
+      tags: [Reports]
+      operationId: admin.appeals.reviews.get
+      summary: Get append-only review history for an appeal
+      parameters:
+        - $ref: '#/components/parameters/AppealId'
+        - name: decision
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [accepted, rejected]
+        - name: action
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [restore, warn_user, suspend_user, archive, none]
+        - name: reviewId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: reviewerUserId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: createdFrom
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: createdTo
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: Appeal review history
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppealReviewHistoryResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /operations/{id}:
+    get:
+      tags: [Operations]
+      operationId: operations.get
+      summary: Poll background operation status
+      parameters:
+        - $ref: '#/components/parameters/OperationId'
+      responses:
+        '200':
+          description: Operation status
+          headers:
+            Retry-After:
+              description: Recommended next poll delay in seconds while the operation is still queued/running.
+              schema: { type: integer, minimum: 1 }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperationStatusResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    MatchId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    OperationId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ReportId:
+      name: reportId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    AppealId:
+      name: appealId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    ConfirmAction:
+      name: X-Confirm-Action
+      in: header
+      required: true
+      schema:
+        type: string
+        enum: ['true']
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      schema:
+        type: string
+    Limit:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+
+  responses:
+    ValidationError:
+      description: Input validation failed
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    UnauthorizedError:
+      description: Authentication required or invalid
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    ForbiddenError:
+      description: Permission denied
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    AccountRestrictedError:
+      description: Suspended/deleted account
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    NotFoundError:
+      description: Resource not found
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    PreconditionRequiredError:
+      description: Required safety confirmation header missing
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    RateLimitedError:
+      description: Too many requests
+      headers:
+        Retry-After:
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  schemas:
+    Meta:
+      type: object
+      additionalProperties: false
+      required: [requestId, nextCursor]
+      properties:
+        requestId: { type: string, format: uuid }
+        nextCursor:
+          oneOf:
+            - type: string
+            - type: 'null'
+
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [error, meta]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message, retryable]
+          properties:
+            code: { type: string }
+            message: { type: string, maxLength: 200 }
+            retryable: { type: boolean }
+            details:
+              type: object
+              additionalProperties: true
+        meta:
+          type: object
+          additionalProperties: false
+          required: [requestId]
+          properties:
+            requestId: { type: string, format: uuid }
+
+    AccessTokenResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [accessToken, expiresInSec]
+          properties:
+            accessToken: { type: string }
+            expiresInSec: { type: integer, minimum: 1 }
+        meta:
+          $ref: '#/components/schemas/Meta'
+
+    CreateMatchRequest:
+      type: object
+      additionalProperties: false
+      required: [leftCharacterId, rightCharacterId, title]
+      properties:
+        leftCharacterId: { type: string, format: uuid }
+        rightCharacterId: { type: string, format: uuid }
+        title: { type: string, minLength: 4, maxLength: 120 }
+        description:
+          oneOf:
+            - type: string
+              maxLength: 5000
+            - type: 'null'
+
+    CreateMatchResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [id, status, evaluationAttempts, createdAt]
+          properties:
+            id: { type: string, format: uuid }
+            status:
+              type: string
+              enum: [evaluating]
+            evaluationAttempts: { type: integer, minimum: 0 }
+            createdAt: { type: string, format: date-time }
+        meta:
+          $ref: '#/components/schemas/Meta'
+
+    CreateVoteRequest:
+      type: object
+      additionalProperties: false
+      required: [side]
+      properties:
+        side:
+          type: string
+          enum: [left, right]
+
+    CreateVoteResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [matchId, side, createdAt]
+          properties:
+            matchId: { type: string, format: uuid }
+            side: { type: string, enum: [left, right] }
+            createdAt: { type: string, format: date-time }
+        meta:
+          $ref: '#/components/schemas/Meta'
+
+    CreateReportRequest:
+      type: object
+      additionalProperties: false
+      required: [targetType, targetId, type, reason]
+      properties:
+        targetType:
+          type: string
+          enum: [character, comment, match]
+        targetId: { type: string, format: uuid }
+        type:
+          type: string
+          enum: [copyright, harassment, spam, other]
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 1000
+
+    CreateReportResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [id, status, createdAt]
+          properties:
+            id: { type: string, format: uuid }
+            status: { type: string, enum: [open] }
+            createdAt: { type: string, format: date-time }
+        meta:
+          $ref: '#/components/schemas/Meta'
+
+    CreateAppealRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 1000
+        evidenceUrls:
+          type: array
+          maxItems: 10
+          items:
+            type: string
+            format: uri
+            pattern: '^https://'
+
+    CreateAppealResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [appealId, reportId, status, operationId, auditId]
+          properties:
+            appealId: { type: string, format: uuid }
+            reportId: { type: string, format: uuid }
+            status: { type: string, enum: [submitted] }
+            operationId: { type: string, format: uuid }
+            auditId: { type: string, format: uuid }
+        meta:
+          $ref: '#/components/schemas/Meta'
+
+    AssignReportRequest:
+      type: object
+      additionalProperties: false
+      required: [assigneeUserId, reason]
+      properties:
+        assigneeUserId: { type: string, format: uuid }
+        priority:
+          type: string
+          enum: [high, normal, low]
+          default: normal
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 500
+
+    AssignReportResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [reportId, assigneeUserId, priority, assignedAt, assignmentId]
+          properties:
+            reportId: { type: string, format: uuid }
+            assigneeUserId: { type: string, format: uuid }
+            priority:
+              type: string
+              enum: [high, normal, low]
+            assignedAt: { type: string, format: date-time }
+            assignmentId: { type: string, format: uuid }
+        meta:
+          $ref: '#/components/schemas/Meta'
+
+    ReportAssignmentHistoryResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [reportId, total, activeAssignmentId, activeAssigneeUserId, activePriority, lastAssignedAt, items]
+          properties:
+            reportId: { type: string, format: uuid }
+            total: { type: integer, minimum: 0 }
+            activeAssignmentId:
+              oneOf:
+                - type: string
+                  format: uuid
+                - type: 'null'
+            activeAssigneeUserId:
+              oneOf:
+                - type: string
+                  format: uuid
+                - type: 'null'
+            activePriority:
+              oneOf:
+                - type: string
+                  enum: [high, normal, low]
+                - type: 'null'
+            lastAssignedAt:
+              oneOf:
+                - type: string
+                  format: date-time
+                - type: 'null'
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/ReportAssignmentHistoryItem'
+        meta:
+          $ref: '#/components/schemas/Meta'
+
+    ReportAssignmentHistoryItem:
+      type: object
+      additionalProperties: false
+      required: [assignmentId, assigneeUserId, assignedByUserId, priority, reason, assignedAt, unassignedAt, isActive]
+      properties:
+        assignmentId: { type: string, format: uuid }
+        assigneeUserId: { type: string, format: uuid }
+        assignedByUserId:
+          oneOf:
+            - type: string
+              format: uuid
+            - type: 'null'
+        priority:
+          type: string
+          enum: [high, normal, low]
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 500
+        assignedAt: { type: string, format: date-time }
+        unassignedAt:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+        isActive: { type: boolean }
+
+    ReviewReportRequest:
+      type: object
+      additionalProperties: false
+      required: [decision, note]
+      properties:
+        decision:
+          type: string
+          enum: [dismissed, action_taken, escalated]
+        action:
+          oneOf:
+            - type: string
+              enum: [limit, hide, restore, suspend_user, warn_user, archive]
+            - type: 'null'
+        note:
+          type: string
+          minLength: 10
+          maxLength: 1000
+        evidenceUrls:
+          type: array
+          maxItems: 10
+          items:
+            type: string
+            format: uri
+            pattern: '^https://'
+
+    ReviewReportResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [reportId, status, actionApplied, resolvedAt, auditId, updatedAt]
+          properties:
+            reportId: { type: string, format: uuid }
+            status:
+              type: string
+              enum: [dismissed, action_taken, escalated]
+            actionApplied:
+              type: string
+              enum: [hide, limit, restore, suspend_user, warn_user, archive, none]
+            resolvedAt: { type: string, format: date-time }
+            auditId: { type: string, format: uuid }
+            updatedAt: { type: string, format: date-time }
+        meta:
+          $ref: '#/components/schemas/Meta'
+
+    ReportReviewHistoryResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [reportId, items, total]
+          properties:
+            reportId: { type: string, format: uuid }
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/ReportReviewHistoryItem'
+            total: { type: integer, minimum: 0 }
+        meta:
+          $ref: '#/components/schemas/Meta'
+
+    ReportReviewHistoryItem:
+      type: object
+      additionalProperties: false
+      required: [id, fromStatus, toStatus, decision, action, note, evidenceUrls, reviewerUserId, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        fromStatus:
+          type: string
+          enum: [open, in_review, dismissed, action_taken, escalated]
+        toStatus:
+          type: string
+          enum: [open, in_review, dismissed, action_taken, escalated]
+        decision:
+          type: string
+          enum: [dismissed, action_taken, escalated]
+        action:
+          oneOf:
+            - type: string
+              enum: [limit, hide, restore, suspend_user, warn_user, archive]
+            - type: 'null'
+        note:
+          type: string
+          minLength: 10
+          maxLength: 1000
+        evidenceUrls:
+          type: array
+          maxItems: 10
+          items:
+            type: string
+            format: uri
+            pattern: '^https://'
+        reviewerUserId: { type: string, format: uuid }
+        reviewedByUserId: { type: string, format: uuid }
+        createdAt: { type: string, format: date-time }
+        reviewedAt: { type: string, format: date-time }
+
+    ReportListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [items, limit]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/ReportListItem'
+            limit: { type: integer, minimum: 1, maximum: 100 }
+        meta:
+          $ref: '#/components/schemas/Meta'
+
+    ReportListItem:
+      type: object
+      additionalProperties: false
+      required: [id, targetType, targetId, type, status, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        targetType:
+          type: string
+          enum: [character, comment, match]
+        targetId: { type: string, format: uuid }
+        type:
+          type: string
+          enum: [copyright, harassment, spam, other]
+        status:
+          type: string
+          enum: [open, in_review, dismissed, action_taken, escalated]
+        createdAt: { type: string, format: date-time }
+        resolvedAt:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+        reporterCount:
+          type: integer
+          minimum: 0
+
+    ReportAppealDetailResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data:
+          $ref: '#/components/schemas/ReportAppealDetail'
+        meta:
+          $ref: '#/components/schemas/Meta'
+
+    ReportAppealDetail:
+      type: object
+      additionalProperties: false
+      required:
+        [appealId, reportId, status, createdAt, operationId, submitAuditId, reviewedAt, reviewAction, reviewNote, reviewEvidenceUrls, reviewId, reviewAuditId, sourceReportStatus, sourceReportResolvedAt, reportStatus, reportResolvedAt]
+      properties:
+        appealId: { type: string, format: uuid }
+        reportId: { type: string, format: uuid }
+        status: { type: string, enum: [submitted, accepted, rejected] }
+        createdAt: { type: string, format: date-time }
+        operationId: { type: string, format: uuid }
+        submitAuditId: { type: string, format: uuid }
+        reviewedAt:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+        reviewAction:
+          oneOf:
+            - type: string
+              enum: [restore, warn_user, suspend_user, archive, none]
+            - type: 'null'
+        reviewNote:
+          oneOf:
+            - type: string
+              minLength: 10
+              maxLength: 1000
+            - type: 'null'
+        reviewEvidenceUrls:
+          type: array
+          maxItems: 10
+          items:
+            type: string
+            format: uri
+            pattern: '^https://'
+        reviewId:
+          oneOf:
+            - type: string
+              format: uuid
+            - type: 'null'
+        reviewAuditId:
+          oneOf:
+            - type: string
+              format: uuid
+            - type: 'null'
+        sourceReportStatus:
+          type: string
+          enum: [action_taken, escalated]
+        sourceReportResolvedAt:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+        reportStatus:
+          type: string
+          enum: [open, in_review, dismissed, action_taken, escalated]
+        reportResolvedAt:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+        appellantUserId: { type: string, format: uuid }
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 1000
+        evidenceUrls:
+          type: array
+          maxItems: 10
+          items:
+            type: string
+            format: uri
+            pattern: '^https://'
+
+    AdminAppealListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [items, limit]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/AdminAppealListItem'
+            limit: { type: integer, minimum: 1, maximum: 100 }
+        meta:
+          $ref: '#/components/schemas/Meta'
+
+    AdminAppealListItem:
+      type: object
+      additionalProperties: false
+      required: [appealId, reportId, appellantUserId, reason, evidenceUrls, status, reviewDecision, createdAt, operationId, submitAuditId, reviewedByUserId, reviewedAt, reviewNote, reviewAction, reviewEvidenceUrls, reviewAuditId, sourceReportStatus, sourceReportResolvedAt, reportStatus, reportResolvedAt]
+      properties:
+        appealId: { type: string, format: uuid }
+        reportId: { type: string, format: uuid }
+        appellantUserId: { type: string, format: uuid }
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 1000
+        evidenceUrls:
+          type: array
+          maxItems: 10
+          items:
+            type: string
+            format: uri
+            pattern: '^https://'
+        status: { type: string, enum: [submitted, accepted, rejected] }
+        reviewDecision:
+          oneOf:
+            - type: string
+              enum: [accepted, rejected]
+            - type: 'null'
+        createdAt: { type: string, format: date-time }
+        operationId: { type: string, format: uuid }
+        submitAuditId: { type: string, format: uuid }
+        reviewedByUserId:
+          oneOf:
+            - type: string
+              format: uuid
+            - type: 'null'
+        reviewedAt:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+        reviewNote:
+          oneOf:
+            - type: string
+              minLength: 10
+              maxLength: 1000
+            - type: 'null'
+        reviewAction:
+          oneOf:
+            - type: string
+              enum: [restore, warn_user, suspend_user, archive, none]
+            - type: 'null'
+        reviewEvidenceUrls:
+          type: array
+          maxItems: 10
+          items:
+            type: string
+            format: uri
+            pattern: '^https://'
+        reviewAuditId:
+          oneOf:
+            - type: string
+              format: uuid
+            - type: 'null'
+        reportReason:
+          oneOf:
+            - type: string
+              minLength: 10
+              maxLength: 1000
+            - type: 'null'
+        reportTargetType:
+          oneOf:
+            - type: string
+              enum: [character, comment, match]
+            - type: 'null'
+        reportTargetId:
+          oneOf:
+            - type: string
+              format: uuid
+            - type: 'null'
+        reportType:
+          oneOf:
+            - type: string
+              enum: [copyright, harassment, spam, other]
+            - type: 'null'
+        subjectUserId:
+          oneOf:
+            - type: string
+              format: uuid
+            - type: 'null'
+        reporterUserId:
+          oneOf:
+            - type: string
+              format: uuid
+            - type: 'null'
+        sourceReportStatus:
+          type: string
+          enum: [action_taken, escalated]
+        sourceReportResolvedAt:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+        reportStatus:
+          oneOf:
+            - type: string
+              enum: [open, in_review, dismissed, action_taken, escalated]
+            - type: 'null'
+        reportResolvedAt:
+          oneOf:
+            - type: string
+              format: date-time
+            - type: 'null'
+
+    ReviewAppealRequest:
+      type: object
+      additionalProperties: false
+      required: [decision, note]
+      properties:
+        decision:
+          type: string
+          enum: [accepted, rejected]
+        note:
+          type: string
+          minLength: 10
+          maxLength: 1000
+        action:
+          oneOf:
+            - type: string
+              enum: [restore, warn_user, suspend_user, archive]
+            - type: 'null'
+        evidenceUrls:
+          type: array
+          maxItems: 10
+          items:
+            type: string
+            format: uri
+            pattern: '^https://'
+
+    ReviewAppealResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [appealId, reportId, status, reviewedAt, reviewAuditId, operationId, actionApplied, reportStatusAfter, auditId, updatedAt]
+          properties:
+            appealId: { type: string, format: uuid }
+            reportId: { type: string, format: uuid }
+            status: { type: string, enum: [accepted, rejected] }
+            reviewedAt: { type: string, format: date-time }
+            reviewAuditId: { type: string, format: uuid }
+            operationId: { type: string, format: uuid }
+            actionApplied:
+              type: string
+              enum: [restore, warn_user, suspend_user, archive, none]
+            reportStatusAfter:
+              type: string
+              enum: [action_taken, escalated]
+            auditId: { type: string, format: uuid }
+            updatedAt: { type: string, format: date-time }
+        meta:
+          $ref: '#/components/schemas/Meta'
+
+    AppealReviewHistoryResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [appealId, reportId, items, total]
+          properties:
+            appealId: { type: string, format: uuid }
+            reportId: { type: string, format: uuid }
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/AppealReviewHistoryItem'
+            total: { type: integer, minimum: 0 }
+        meta:
+          $ref: '#/components/schemas/Meta'
+
+    AppealReviewHistoryItem:
+      type: object
+      additionalProperties: false
+      required: [reviewId, appealId, reportId, reviewerUserId, decision, action, note, evidenceUrls, createdAt]
+      properties:
+        reviewId: { type: string, format: uuid }
+        appealId: { type: string, format: uuid }
+        reportId: { type: string, format: uuid }
+        reviewerUserId: { type: string, format: uuid }
+        decision:
+          type: string
+          enum: [accepted, rejected]
+        action:
+          type: string
+          enum: [restore, warn_user, suspend_user, archive, none]
+        note:
+          type: string
+          minLength: 10
+          maxLength: 1000
+        evidenceUrls:
+          type: array
+          maxItems: 10
+          items:
+            type: string
+            format: uri
+            pattern: '^https://'
+        createdAt: { type: string, format: date-time }
+
+    OperationStatusResponse:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [id, operationType, status, progress, createdAt, updatedAt]
+          properties:
+            id: { type: string, format: uuid }
+            operationType:
+              type: string
+              enum: [re_evaluate_match, appeal_review, user_delete]
+            status:
+              type: string
+              enum: [queued, running, succeeded, failed, canceled]
+            progress: { type: integer, minimum: 0, maximum: 100 }
+            result:
+              oneOf:
+                - type: object
+                  additionalProperties: true
+                - type: 'null'
+            errorCode:
+              oneOf:
+                - type: string
+                - type: 'null'
+            errorMessage:
+              oneOf:
+                - type: string
+                - type: 'null'
+            createdAt: { type: string, format: date-time }
+            updatedAt: { type: string, format: date-time }
+            completedAt:
+              oneOf:
+                - type: string
+                  format: date-time
+                - type: 'null'
+        meta:
+          allOf:
+            - $ref: '#/components/schemas/Meta'
+            - type: object
+              additionalProperties: false
+              required: [pollAfterSec]
+              properties:
+                requestId: { type: string }
+                nextCursor:
+                  oneOf:
+                    - type: string
+                    - type: 'null'
+                pollAfterSec:
+                  type: integer
+                  minimum: 0
+                  description: Recommended seconds to wait before polling again. Terminal operations return 0.

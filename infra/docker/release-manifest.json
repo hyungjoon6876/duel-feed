@@ -1,0 +1,25 @@
+{
+  "releaseId": "dev-bootstrap",
+  "generatedAt": "2026-03-02T00:00:00.000Z",
+  "images": {
+    "web": {
+      "repository": "ghcr.io/org/duel-web",
+      "tag": "0.0.0-dev",
+      "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "api": {
+      "repository": "ghcr.io/org/duel-api",
+      "tag": "0.0.0-dev",
+      "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "worker": {
+      "repository": "ghcr.io/org/duel-worker",
+      "tag": "0.0.0-dev",
+      "digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+  },
+  "policy": {
+    "requireDigest": true,
+    "forbidLatestTag": true
+  }
+}

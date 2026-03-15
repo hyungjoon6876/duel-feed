@@ -91,6 +91,73 @@ export interface Report {
   createdAt: string;
 }
 
+export interface Appeal {
+  id: string;
+  reportId: string;
+  reason: string;
+  evidenceUrls: string[];
+  createdAt: string;
+}
+
+export interface CharacterDetail extends Character {
+  summary: string;
+  stats: CharacterStats;
+  isOriginalConfirmed: boolean;
+  visibility: 'public' | 'unlisted' | 'private';
+  matchCount: number;
+  winCount: number;
+}
+
+export interface CharacterStats {
+  power: number;
+  speed: number;
+  range: number;
+  durability: number;
+  precision: number;
+}
+
+export type OperationStatus = 'pending' | 'running' | 'completed' | 'failed';
+
+export interface Operation {
+  id: string;
+  type: string;
+  status: OperationStatus;
+  progress: number;
+  result: string | null;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+export type LegalRequestStatus = 'open' | 'resolved';
+
+export interface LegalRequest {
+  id: string;
+  type: string;
+  targetType: string;
+  targetId: string;
+  requesterName: string;
+  reason: string;
+  status: LegalRequestStatus;
+  resolvedBy: string | null;
+  resolvedReason: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
+
+export interface ChangeApproval {
+  id: string;
+  actionType: string;
+  targetType: string;
+  targetId: string;
+  requestedBy: string;
+  requestedByName: string;
+  status: ApprovalStatus;
+  approvedBy: string | null;
+  createdAt: string;
+}
+
 // ── API response envelope ────────────────────────────────────────
 
 export interface ApiMeta {

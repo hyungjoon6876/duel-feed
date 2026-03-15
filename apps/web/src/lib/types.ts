@@ -128,20 +128,76 @@ export interface Operation {
   completedAt: string | null;
 }
 
-export type LegalRequestStatus = 'open' | 'resolved';
+export type LegalRequestStatus = 'received' | 'limited' | 'resolved' | 'rejected';
+export type LegalRequestType = 'dmca' | 'court_order' | 'privacy_request' | 'other';
 
 export interface LegalRequest {
   id: string;
-  type: string;
+  type: LegalRequestType;
   targetType: string;
   targetId: string;
   requesterName: string;
   reason: string;
   status: LegalRequestStatus;
+  legalHold: boolean;
+  dueAt: string | null;
   resolvedBy: string | null;
   resolvedReason: string | null;
   createdAt: string;
   resolvedAt: string | null;
+}
+
+export type AppealStatus = 'submitted' | 'accepted' | 'rejected';
+
+export interface AppealDetail {
+  id: string;
+  reportId: string;
+  appellantId: string;
+  appellantName: string;
+  reason: string;
+  evidenceUrls: string[];
+  status: AppealStatus;
+  reviewNote: string | null;
+  reviewedBy: string | null;
+  createdAt: string;
+  reviewedAt: string | null;
+  report: Report;
+}
+
+export type ReportAction = 'limit' | 'hide' | 'restore' | 'suspend_user' | 'warn_user' | 'archive';
+
+export interface ReportDetail extends Report {
+  reporterName: string;
+  reportCount: number;
+  assignedModeratorId: string | null;
+  assignedModeratorName: string | null;
+  instances: ReportInstance[];
+  reviewHistory: ReportReview[];
+}
+
+export interface ReportInstance {
+  id: string;
+  reporterId: string;
+  reporterName: string;
+  type: ReportType;
+  reason: string;
+  createdAt: string;
+}
+
+export interface ReportReview {
+  id: string;
+  reviewerId: string;
+  reviewerName: string;
+  decision: string;
+  action: string | null;
+  note: string;
+  createdAt: string;
+}
+
+export interface UserAdmin extends User {
+  email: string;
+  matchCount: number;
+  characterCount: number;
 }
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected';

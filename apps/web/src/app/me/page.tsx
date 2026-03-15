@@ -112,26 +112,14 @@ export default function ProfilePage() {
               Admin Tools
             </h2>
             <div className="grid gap-4 sm:grid-cols-2">
-              {user.role === 'ADMIN' && (
-                <>
-                  <a href="/admin/legal" className="block">
-                    <Card className="group cursor-pointer">
-                      <h3 className="font-semibold text-zinc-100 group-hover:text-amber-300 transition-colors">
-                        Legal Requests
-                      </h3>
-                      <p className="text-xs text-zinc-500">Review and resolve legal requests</p>
-                    </Card>
-                  </a>
-                  <a href="/admin/approvals" className="block">
-                    <Card className="group cursor-pointer">
-                      <h3 className="font-semibold text-zinc-100 group-hover:text-amber-300 transition-colors">
-                        Pending Approvals
-                      </h3>
-                      <p className="text-xs text-zinc-500">Dual-control approval queue</p>
-                    </Card>
-                  </a>
-                </>
-              )}
+              <a href="/admin/reports" className="block">
+                <Card className="group cursor-pointer">
+                  <h3 className="font-semibold text-zinc-100 group-hover:text-amber-300 transition-colors">
+                    Admin Dashboard
+                  </h3>
+                  <p className="text-xs text-zinc-500">Reports, appeals, users, and more</p>
+                </Card>
+              </a>
             </div>
           </div>
         )}

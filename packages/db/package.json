@@ -8,6 +8,10 @@
     "typecheck": "echo 'db package: no ts'",
     "lint": "prisma validate",
     "migrate:diff:init": "prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script",
+    "migrate:deploy": "prisma migrate deploy",
+    "migrate:status": "prisma migrate status",
+    "db:push": "prisma db push",
+    "generate": "prisma generate",
     "verify:guardrails": "echo 'Run against target DB: psql \"$DATABASE_URL\" -f prisma/verify-guardrails.sql'"
   },
   "devDependencies": {

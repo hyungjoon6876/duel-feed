@@ -16,6 +16,9 @@ env/.env
 env/.env.*
 !env/.env.*.example
 
+# Secrets
+env/.secret.*
+
 # IDE
 .vscode/
 .idea/

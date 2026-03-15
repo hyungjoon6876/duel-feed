@@ -1,0 +1,14 @@
+FROM node:lts-alpine AS base
+RUN corepack enable && corepack prepare pnpm@10.6.0 --activate
+WORKDIR /app
+COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
+COPY packages/types/package.json packages/types/
+COPY packages/config/package.json packages/config/
+COPY packages/db/package.json packages/db/
+COPY apps/api/package.json apps/api/
+RUN pnpm install --frozen-lockfile --prod=false
+COPY packages/ packages/
+COPY apps/api/ apps/api/
+ENV API_PORT=18080
+EXPOSE 18080
+CMD ["node", "--import", "tsx", "apps/api/src/main.ts"]

@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
+import { apiFetch } from '@/lib/api-client';
 
 // ── Role badge colors ────────────────────────────────────────────
 
@@ -22,8 +23,15 @@ const links = [
 // ── Component ────────────────────────────────────────────────────
 
 export function Nav() {
-  const { user, loading } = useAuth();
+  const { user, loading, logout } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+
+  async function handleLogout() {
+    await apiFetch('/auth/logout', { method: 'POST' });
+    logout();
+    window.location.href = '/login';
+  }
 
   return (
     <nav className="sticky top-0 z-50 border-b border-zinc-800 bg-zinc-950/80 backdrop-blur-md">
@@ -50,13 +58,54 @@ export function Nav() {
           {loading ? (
             <div className="h-5 w-20 animate-pulse rounded bg-zinc-800" />
           ) : user ? (
-            <div className="flex items-center gap-2">
-              <span
-                className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${roleBadge[user.role] ?? roleBadge.USER}`}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setUserMenuOpen((o) => !o)}
+                className="flex items-center gap-2 rounded-lg px-2 py-1 transition-colors hover:bg-zinc-800"
               >
-                {user.role}
-              </span>
-              <span className="text-sm text-zinc-300">{user.displayName}</span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${roleBadge[user.role] ?? roleBadge.USER}`}
+                >
+                  {user.role}
+                </span>
+                <span className="text-sm text-zinc-300">{user.displayName}</span>
+                <svg className="h-4 w-4 text-zinc-500" viewBox="0 0 20 20" fill="currentColor">
+                  <path fillRule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clipRule="evenodd" />
+                </svg>
+              </button>
+
+              {/* Dropdown */}
+              {userMenuOpen && (
+                <div className="absolute right-0 mt-1 w-44 rounded-xl border border-zinc-800 bg-zinc-900 py-1 shadow-xl">
+                  <a
+                    href="/me"
+                    className="block px-4 py-2 text-sm text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
+                  >
+                    My Profile
+                  </a>
+                  <a
+                    href="/me/characters"
+                    className="block px-4 py-2 text-sm text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
+                  >
+                    My Characters
+                  </a>
+                  <a
+                    href="/me/matches"
+                    className="block px-4 py-2 text-sm text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
+                  >
+                    My Matches
+                  </a>
+                  <div className="my-1 border-t border-zinc-800" />
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="block w-full px-4 py-2 text-left text-sm text-red-400 transition-colors hover:bg-zinc-800"
+                  >
+                    Sign Out
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             <a
@@ -119,14 +168,29 @@ export function Nav() {
               </a>
             )}
             {!loading && user && (
-              <div className="flex items-center gap-2 px-3 py-2">
-                <span
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${roleBadge[user.role] ?? roleBadge.USER}`}
+              <>
+                <div className="flex items-center gap-2 px-3 py-2">
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${roleBadge[user.role] ?? roleBadge.USER}`}
+                  >
+                    {user.role}
+                  </span>
+                  <span className="text-sm text-zinc-300">{user.displayName}</span>
+                </div>
+                <a
+                  href="/me"
+                  className="rounded-lg px-3 py-2 text-sm text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
                 >
-                  {user.role}
-                </span>
-                <span className="text-sm text-zinc-300">{user.displayName}</span>
-              </div>
+                  My Profile
+                </a>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="rounded-lg px-3 py-2 text-left text-sm text-red-400 transition-colors hover:bg-zinc-800"
+                >
+                  Sign Out
+                </button>
+              </>
             )}
           </div>
         </div>

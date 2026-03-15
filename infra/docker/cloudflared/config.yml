@@ -1,0 +1,18 @@
+tunnel: duel-feed
+credentials-file: /etc/cloudflared/credentials.json
+ingress:
+  - hostname: duel-feed.example.com
+    service: http://web:3210
+  - hostname: duel-api.example.com
+    path: /api/v1/admin/.*
+    service: http://api:18080
+    originRequest:
+      access:
+        required: true
+        teamName: duel-feed-team
+  - hostname: duel-api.example.com
+    path: /api/v1/metrics
+    service: http_status:403
+  - hostname: duel-api.example.com
+    service: http://api:18080
+  - service: http_status:404

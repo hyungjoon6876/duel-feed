@@ -4,13 +4,20 @@ set -euo pipefail
 usage() {
   cat <<'EOF'
 Usage:
-  scripts/ops/restore-verify.sh --dump <path> [--checksum <path>] [--artifact <path>] [--dry-run]
+  scripts/ops/restore-verify.sh --dump <path> [--checksum <path>] [--artifact <path>] [--test-db] [--dry-run]
 
 Restores PostgreSQL dump and runs post-restore verification checks aligned with PLAN 13.13:
 - key table counts
 - status integrity checks
 - optional checksum verification before restore
 - writes markdown artifact summary
+
+When --test-db is passed, the script:
+  1. Creates a temporary test database (duel_feed_restore_test_<timestamp>)
+  2. Restores the dump into that database
+  3. Runs integrity checks
+  4. Generates the artifact report
+  5. Drops the test database on exit (even on failure)
 
 Environment:
   ENV_FILE                optional shell env file to source before reading DATABASE_URL / DATABASE_URL_FILE
@@ -22,6 +29,7 @@ EOF
 }
 
 DRY_RUN=false
+TEST_DB=false
 DUMP_PATH=""
 CHECKSUM_PATH=""
 ARTIFACT_PATH="${ARTIFACT_PATH:-artifacts/backup-restore-report.md}"
@@ -34,6 +42,7 @@ DB_URL_JSON_PATH="${DATABASE_URL_JSON_PATH:-}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY_RUN=true; shift ;;
+    --test-db) TEST_DB=true; shift ;;
     --dump) DUMP_PATH="${2:-}"; shift 2 ;;
     --checksum) CHECKSUM_PATH="${2:-}"; shift 2 ;;
     --artifact) ARTIFACT_PATH="${2:-}"; shift 2 ;;
@@ -100,11 +109,40 @@ if [[ -n "$CHECKSUM_PATH" ]]; then
   [[ -f "$CHECKSUM_PATH" ]] || fail "checksum not found: $CHECKSUM_PATH"
 fi
 
+# --test-db mode: create a temporary database, restore into it, verify, then drop it
+ADMIN_DB_URL="$DB_URL"
+TEST_DB_NAME=""
+cleanup_test_db() {
+  if [[ -n "$TEST_DB_NAME" ]]; then
+    echo "[restore-verify] dropping test database: $TEST_DB_NAME"
+    psql "$ADMIN_DB_URL" -X -v ON_ERROR_STOP=0 -c "DROP DATABASE IF EXISTS \"$TEST_DB_NAME\";" 2>/dev/null || true
+  fi
+}
+
+if $TEST_DB; then
+  TEST_DB_NAME="duel_feed_restore_test_$(date +%s)"
+  trap cleanup_test_db EXIT
+  echo "[restore-verify] creating test database: $TEST_DB_NAME"
+
+  if ! $DRY_RUN; then
+    psql "$ADMIN_DB_URL" -X -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"$TEST_DB_NAME\";"
+    # Rewrite DB_URL to point at the test database
+    # Replace the database name (last path segment) in the connection URL
+    DB_URL="$(echo "$DB_URL" | sed "s|/[^/?]*\([?].*\)\{0,1\}$|/$TEST_DB_NAME\1|")"
+  fi
+fi
+
 if $DRY_RUN; then
   echo "[DRY-RUN] optional checksum verify"
+  if $TEST_DB; then
+    echo "[DRY-RUN] create test database: duel_feed_restore_test_<timestamp>"
+  fi
   echo "[DRY-RUN] pg_restore --clean --if-exists -d <DATABASE_URL> $DUMP_PATH"
   echo "[DRY-RUN] run status integrity SQL checks (PLAN 13.13)"
   echo "[DRY-RUN] write artifact: $ARTIFACT_PATH"
+  if $TEST_DB; then
+    echo "[DRY-RUN] drop test database"
+  fi
   exit 0
 fi
 
@@ -152,6 +190,8 @@ cat > "$ARTIFACT_PATH" <<EOF
 - completed_at_utc: $end_ts
 - dump_path: $DUMP_PATH
 - checksum_verified: $([[ -n "$CHECKSUM_PATH" ]] && echo true || echo false)
+- test_db_mode: $($TEST_DB && echo true || echo false)
+$($TEST_DB && echo "- test_db_name: $TEST_DB_NAME" || true)
 - restore_success: true
 
 ## Row counts

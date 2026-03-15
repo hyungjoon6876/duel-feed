@@ -1,5 +1,8 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createHash, createPublicKey, randomUUID, verify as verifySignature } from 'node:crypto';
+import { createReadStream, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { stat as fsStat } from 'node:fs/promises';
+import { join, extname } from 'node:path';
 import { API_CONTRACT, parseEnv } from '@duel-feed/config';
 import {
   createCharacterRequestSchema,
@@ -870,6 +873,75 @@ const LIST_LIMIT_DEFAULT = API_CONTRACT.DEFAULT_LIST_LIMIT;
 const LIST_LIMIT_MAX = API_CONTRACT.MAX_LIST_LIMIT;
 const CURSOR_TTL_MS = API_CONTRACT.CURSOR_TTL_HOURS * 60 * 60 * 1000;
 const metricsInternalToken = process.env.METRICS_INTERNAL_TOKEN ?? 'dev-internal-metrics-token';
+
+// --- Image upload configuration ---
+const UPLOAD_DIR = process.env.UPLOAD_DIR ?? './uploads';
+const MAX_IMAGE_SIZE = 5 * 1024 * 1024; // 5MB
+const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+const EXT_BY_MIME: Record<string, string> = {
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+};
+const MIME_BY_EXT: Record<string, string> = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+};
+
+// Ensure upload directory exists at module load
+const charUploadDir = join(UPLOAD_DIR, 'characters');
+if (!existsSync(charUploadDir)) {
+  mkdirSync(charUploadDir, { recursive: true });
+}
+
+function parseMultipart(body: Buffer, boundary: string): { filename: string; contentType: string; data: Buffer } | null {
+  const boundaryStr = `--${boundary}`;
+  const parts = body.toString('binary').split(boundaryStr);
+
+  for (const part of parts) {
+    if (part.includes('Content-Disposition') && part.includes('filename=')) {
+      const headerEnd = part.indexOf('\r\n\r\n');
+      if (headerEnd === -1) continue;
+
+      const headers = part.slice(0, headerEnd);
+      const filenameMatch = headers.match(/filename="([^"]+)"/);
+      const contentTypeMatch = headers.match(/Content-Type:\s*(.+)/i);
+
+      if (!filenameMatch) continue;
+
+      const dataStart = headerEnd + 4;
+      const dataEnd = part.lastIndexOf('\r\n');
+      const data = Buffer.from(part.slice(dataStart, dataEnd), 'binary');
+
+      return {
+        filename: filenameMatch[1],
+        contentType: contentTypeMatch?.[1]?.trim() ?? 'application/octet-stream',
+        data,
+      };
+    }
+  }
+  return null;
+}
+
+async function readRawBody(req: ApiRequest, maxBytes: number): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let totalSize = 0;
+
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string);
+    totalSize += buf.length;
+    if (totalSize > maxBytes) {
+      throw new Error('PAYLOAD_TOO_LARGE');
+    }
+    chunks.push(buf);
+  }
+
+  return Buffer.concat(chunks);
+}
 const characterStore = new CharacterStore([
   {
     id: '11111111-aaaa-4a7f-b6ef-f3db6af7ba20',
@@ -1693,6 +1765,29 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
     });
     res.end(fullBody);
     return;
+  }
+
+  // --- Static file serving for uploaded character images ---
+  if (req.method === 'GET' && url.pathname.startsWith('/api/v1/uploads/characters/')) {
+    const filename = url.pathname.split('/').pop();
+    if (!filename || filename.includes('..') || filename.includes('/')) {
+      return sendJson(res, 400, failure('INVALID_PATH', 'Invalid filename', requestId), requestId);
+    }
+    const filepath = join(UPLOAD_DIR, 'characters', filename);
+    try {
+      const fileStat = await fsStat(filepath);
+      const ext = extname(filename).toLowerCase();
+      res.writeHead(200, {
+        'Content-Type': MIME_BY_EXT[ext] ?? 'application/octet-stream',
+        'Content-Length': String(fileStat.size),
+        'Cache-Control': 'public, max-age=86400',
+        'x-request-id': requestId,
+      });
+      createReadStream(filepath).pipe(res);
+      return;
+    } catch {
+      return sendJson(res, 404, failure('NOT_FOUND', 'Image not found', requestId), requestId);
+    }
   }
 
   if (req.method === 'GET' && (url.pathname === '/auth/google/start' || url.pathname === '/api/v1/auth/google/start')) {
@@ -3710,6 +3805,103 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
       ),
       requestId
     );
+  }
+
+  // --- Admin: Character image upload ---
+  const adminCharImageMatch = url.pathname.match(/^\/api\/v1\/admin\/characters\/([^/]+)\/image$/);
+  if (req.method === 'POST' && adminCharImageMatch) {
+    const characterId = adminCharImageMatch[1];
+    const token = parseAccessToken(req.headers.authorization?.toString());
+    if (!token) {
+      return sendJson(res, 401, failure('UNAUTHORIZED', 'Missing bearer token', requestId), requestId);
+    }
+
+    const contentType = req.headers['content-type'] ?? '';
+    const boundaryMatch = contentType.match(/boundary=([^\s;]+)/);
+    if (!contentType.startsWith('multipart/form-data') || !boundaryMatch) {
+      return sendJson(
+        res,
+        415,
+        failure('UNSUPPORTED_MEDIA_TYPE', 'Expected multipart/form-data with boundary', requestId),
+        requestId
+      );
+    }
+
+    try {
+      const rawBody = await readRawBody(req, MAX_IMAGE_SIZE + 1024); // allow boundary overhead
+      const parsed = parseMultipart(rawBody, boundaryMatch[1]);
+      if (!parsed) {
+        return sendJson(
+          res,
+          400,
+          failure('VALIDATION_ERROR', 'No image file found in request body', requestId),
+          requestId
+        );
+      }
+
+      if (!ALLOWED_IMAGE_TYPES.includes(parsed.contentType)) {
+        return sendJson(
+          res,
+          400,
+          failure('VALIDATION_ERROR', 'Invalid image type. Allowed: jpeg, png, webp, gif', requestId, {
+            contentType: parsed.contentType,
+          }),
+          requestId
+        );
+      }
+
+      if (parsed.data.length > MAX_IMAGE_SIZE) {
+        return sendJson(
+          res,
+          413,
+          failure('PAYLOAD_TOO_LARGE', 'Image must be 5MB or less', requestId),
+          requestId
+        );
+      }
+
+      // Verify character exists
+      const character = characterStore.get(characterId);
+      if (!character) {
+        return sendJson(
+          res,
+          404,
+          failure('RESOURCE_NOT_FOUND', 'Character not found', requestId),
+          requestId
+        );
+      }
+
+      const ext = EXT_BY_MIME[parsed.contentType] ?? '.bin';
+      const savedFilename = `${characterId}-${Date.now()}${ext}`;
+      const savedPath = join(UPLOAD_DIR, 'characters', savedFilename);
+      writeFileSync(savedPath, parsed.data);
+
+      const avatarUrl = `/api/v1/uploads/characters/${savedFilename}`;
+
+      // Update character record with new avatar URL
+      characterStore.patch({
+        id: characterId,
+        actorUserId: token.userId,
+        actorRole: 'ADMIN',
+        avatarUrl,
+      });
+
+      return sendJson(
+        res,
+        200,
+        success({ avatarUrl }, requestId),
+        requestId
+      );
+    } catch (error) {
+      if (error instanceof Error && error.message === 'PAYLOAD_TOO_LARGE') {
+        return sendJson(
+          res,
+          413,
+          failure('PAYLOAD_TOO_LARGE', 'Image must be 5MB or less', requestId),
+          requestId
+        );
+      }
+      return sendJson(res, 500, failure('INTERNAL_ERROR', 'Unexpected error', requestId), requestId);
+    }
   }
 
   if (req.method === 'GET' && url.pathname === '/api/v1/admin/reports') {

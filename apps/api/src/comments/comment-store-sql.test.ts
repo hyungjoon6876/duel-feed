@@ -176,10 +176,10 @@ test('list sets nextCursor when more rows exist', async () => {
   const result = await store.list('match-1', { limit: 2 });
 
   assert.equal(result.items.length, 2);
-  assert.deepEqual(result.nextCursor, {
-    createdAt: '2026-03-10T01:00:00.000Z',
-    id: 'c2',
-  });
+  assert.deepEqual(
+    result.nextCursor,
+    JSON.stringify({ createdAt: '2026-03-10T01:00:00.000Z', id: 'c2' }),
+  );
 });
 
 test('list excludes deleted comments by default', async () => {
@@ -207,7 +207,7 @@ test('list applies cursor condition to SQL', async () => {
 
   await store.list('match-1', {
     limit: 10,
-    cursor: { createdAt: '2026-03-10T01:00:00.000Z', id: 'c5' },
+    cursor: JSON.stringify({ createdAt: '2026-03-10T01:00:00.000Z', id: 'c5' }),
   });
 
   const sql = db.calls[0].sql;

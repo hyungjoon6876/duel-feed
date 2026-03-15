@@ -1,4 +1,5 @@
 import type { SqlExecutor } from '../db/sql-executor.ts';
+import { signCursor, verifyCursor } from '../cursor/signed-cursor.ts';
 
 // --- Types ---
 
@@ -62,12 +63,15 @@ const UNCOMMENTABLE_STATUSES = new Set([
 
 type ListCommentOpts = {
   limit: number;
-  cursor?: { createdAt: string; id: string };
+  cursor?: string;
   includeDeleted?: boolean;
 };
 
 export class SqlCommentStore {
-  constructor(private readonly db: SqlExecutor) {}
+  constructor(
+    private readonly db: SqlExecutor,
+    private readonly cursorSecret?: string,
+  ) {}
 
   async create(
     matchId: string,
@@ -105,7 +109,7 @@ export class SqlCommentStore {
   async list(
     matchId: string,
     opts: ListCommentOpts,
-  ): Promise<{ items: CommentRecord[]; nextCursor: { createdAt: string; id: string } | null }> {
+  ): Promise<{ items: CommentRecord[]; nextCursor: string | null }> {
     const params: unknown[] = [matchId];
     const conditions: string[] = ['match_id = $1'];
 
@@ -114,7 +118,21 @@ export class SqlCommentStore {
     }
 
     if (opts.cursor) {
-      params.push(opts.cursor.createdAt, opts.cursor.id);
+      let createdAt: string;
+      let id: string;
+
+      if (this.cursorSecret) {
+        const verified = verifyCursor(opts.cursor, this.cursorSecret, 'comments.list');
+        if (!verified.ok) return { items: [], nextCursor: null };
+        createdAt = verified.data.createdAt;
+        id = verified.data.id;
+      } else {
+        const parsed = JSON.parse(opts.cursor) as { createdAt: string; id: string };
+        createdAt = parsed.createdAt;
+        id = parsed.id;
+      }
+
+      params.push(createdAt, id);
       conditions.push(
         `(created_at, id) > ($${params.length - 1}, $${params.length})`,
       );
@@ -136,10 +154,17 @@ export class SqlCommentStore {
     const items = hasMore ? rows.slice(0, opts.limit) : rows;
     const records = items.map(rowToRecord);
 
-    let nextCursor: { createdAt: string; id: string } | null = null;
+    let nextCursor: string | null = null;
     if (hasMore) {
       const last = records[records.length - 1];
-      nextCursor = { createdAt: last.createdAt, id: last.id };
+      if (this.cursorSecret) {
+        nextCursor = signCursor(
+          { endpoint: 'comments.list', createdAt: last.createdAt, id: last.id },
+          this.cursorSecret,
+        );
+      } else {
+        nextCursor = JSON.stringify({ createdAt: last.createdAt, id: last.id });
+      }
     }
 
     return { items: records, nextCursor };

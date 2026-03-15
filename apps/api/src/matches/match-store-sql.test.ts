@@ -192,10 +192,10 @@ test('list sets nextCursor when more rows exist', async () => {
   const result = await store.list({ limit: 2 });
 
   assert.equal(result.items.length, 2);
-  assert.deepEqual(result.nextCursor, {
-    publishedAt: '2026-03-11T00:00:00.000Z',
-    id: 'm2',
-  });
+  assert.deepEqual(
+    result.nextCursor,
+    JSON.stringify({ publishedAt: '2026-03-11T00:00:00.000Z', id: 'm2' }),
+  );
 });
 
 test('list applies cursor condition to SQL', async () => {
@@ -204,7 +204,7 @@ test('list applies cursor condition to SQL', async () => {
 
   await store.list({
     limit: 10,
-    cursor: { publishedAt: '2026-03-11T00:00:00.000Z', id: 'm5' },
+    cursor: JSON.stringify({ publishedAt: '2026-03-11T00:00:00.000Z', id: 'm5' }),
   });
 
   const sql = db.calls[0].sql;

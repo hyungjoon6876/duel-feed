@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SqlCharacterStore } from './character-store-sql.ts';
+import { verifyCursor } from '../cursor/signed-cursor.ts';
 import type { SqlExecutor } from '../db/sql-executor.ts';
 
 // --- Mock SqlExecutor ---
@@ -254,4 +255,94 @@ test('patch with jsonb fields stringifies values', async () => {
   // coreStats and traits should be stringified
   assert.equal(params[0], JSON.stringify(newStats));
   assert.equal(params[1], JSON.stringify(newTraits));
+});
+
+// --- Signed cursor wiring ---
+
+const CURSOR_SECRET = 'test-cursor-secret-32chars!!!!!';
+
+test('listPublic with cursorSecret signs the nextCursor', async () => {
+  const row1 = makeRow({ id: 'char-1', created_at: '2026-03-10T14:00:00.000Z' });
+  const row2 = makeRow({ id: 'char-2', created_at: '2026-03-10T13:00:00.000Z' });
+  const row3 = makeRow({ id: 'char-3', created_at: '2026-03-10T12:00:00.000Z' });
+
+  const db = createMockExecutor({ queryRows: [[row1, row2, row3]] });
+  const store = new SqlCharacterStore(db, CURSOR_SECRET);
+
+  const result = await store.listPublic({ limit: 2 });
+
+  assert.equal(result.items.length, 2);
+  assert.ok(result.nextCursor);
+
+  // nextCursor should be a signed cursor (contains a dot separator)
+  assert.ok(result.nextCursor.includes('.'));
+
+  // Verify the signed cursor decodes correctly
+  const verified = verifyCursor(result.nextCursor, CURSOR_SECRET, 'characters.listPublic');
+  assert.equal(verified.ok, true);
+  if (verified.ok) {
+    assert.equal(verified.data.ts, '2026-03-10T13:00:00.000Z');
+    assert.equal(verified.data.id, 'char-2');
+    assert.equal(verified.data.endpoint, 'characters.listPublic');
+  }
+});
+
+test('listPublic with cursorSecret verifies incoming signed cursor', async () => {
+  const row1 = makeRow({ id: 'char-4' });
+  const db = createMockExecutor({ queryRows: [[row1]] });
+  const store = new SqlCharacterStore(db, CURSOR_SECRET);
+
+  // First generate a signed cursor
+  const row2 = makeRow({ id: 'char-2', created_at: '2026-03-10T13:00:00.000Z' });
+  const row3 = makeRow({ id: 'char-3', created_at: '2026-03-10T12:00:00.000Z' });
+  const dbForSign = createMockExecutor({ queryRows: [[row1, row2, row3]] });
+  const storeForSign = new SqlCharacterStore(dbForSign, CURSOR_SECRET);
+  const firstResult = await storeForSign.listPublic({ limit: 2 });
+
+  // Use the signed cursor in a subsequent request
+  const result = await store.listPublic({
+    limit: 10,
+    cursor: firstResult.nextCursor!,
+  });
+
+  assert.equal(result.items.length, 1);
+  // Verify the cursor was decomposed into SQL params
+  const params = db.calls[0]!.params;
+  assert.equal(params[1], '2026-03-10T13:00:00.000Z');
+  assert.equal(params[2], 'char-2');
+});
+
+test('listPublic with cursorSecret rejects tampered cursor', async () => {
+  const db = createMockExecutor({ queryRows: [[]] });
+  const store = new SqlCharacterStore(db, CURSOR_SECRET);
+
+  const result = await store.listPublic({
+    limit: 10,
+    cursor: 'tampered.cursor',
+  });
+
+  // Tampered cursor should result in empty list and no DB call
+  assert.equal(result.items.length, 0);
+  assert.equal(db.calls.length, 0);
+});
+
+test('listPublic with cursorSecret rejects cursor for wrong endpoint', async () => {
+  // Sign a cursor with a different endpoint
+  const { signCursor } = await import('../cursor/signed-cursor.ts');
+  const wrongEndpointCursor = signCursor(
+    { endpoint: 'matches.list', ts: '2026-03-10T13:00:00.000Z', id: 'char-2' },
+    CURSOR_SECRET,
+  );
+
+  const db = createMockExecutor({ queryRows: [[]] });
+  const store = new SqlCharacterStore(db, CURSOR_SECRET);
+
+  const result = await store.listPublic({
+    limit: 10,
+    cursor: wrongEndpointCursor,
+  });
+
+  // Wrong endpoint should result in empty list and no DB call
+  assert.equal(result.items.length, 0);
+  assert.equal(db.calls.length, 0);
 });

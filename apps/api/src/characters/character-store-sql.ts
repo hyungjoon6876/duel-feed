@@ -1,5 +1,6 @@
 import type { SqlExecutor } from '../db/sql-executor.ts';
 import type { CharacterRecord, CharacterVisibility } from './character-store.ts';
+import { signCursor, verifyCursor } from '../cursor/signed-cursor.ts';
 
 // --- DB row shape (snake_case from PostgreSQL) ---
 
@@ -70,7 +71,10 @@ export type ListPublicOpts = {
 };
 
 export class SqlCharacterStore {
-  constructor(private readonly db: SqlExecutor) {}
+  constructor(
+    private readonly db: SqlExecutor,
+    private readonly cursorSecret?: string,
+  ) {}
 
   async get(id: string): Promise<CharacterRecord | null> {
     const sql = `
@@ -113,9 +117,20 @@ export class SqlCharacterStore {
     let cursorClause = '';
 
     if (opts.cursor) {
-      const sepIdx = opts.cursor.lastIndexOf(':');
-      const ts = opts.cursor.slice(0, sepIdx);
-      const id = opts.cursor.slice(sepIdx + 1);
+      let ts: string;
+      let id: string;
+
+      if (this.cursorSecret) {
+        const verified = verifyCursor(opts.cursor, this.cursorSecret, 'characters.listPublic');
+        if (!verified.ok) return { items: [] };
+        ts = verified.data.ts;
+        id = verified.data.id;
+      } else {
+        const sepIdx = opts.cursor.lastIndexOf(':');
+        ts = opts.cursor.slice(0, sepIdx);
+        id = opts.cursor.slice(sepIdx + 1);
+      }
+
       cursorClause = 'AND (created_at, id) < ($2, $3)';
       params.push(ts, id);
     }
@@ -139,7 +154,14 @@ export class SqlCharacterStore {
     let nextCursor: string | undefined;
     if (hasMore) {
       const last = items[items.length - 1]!;
-      nextCursor = `${last.createdAt}:${last.id}`;
+      if (this.cursorSecret) {
+        nextCursor = signCursor(
+          { endpoint: 'characters.listPublic', ts: last.createdAt, id: last.id },
+          this.cursorSecret,
+        );
+      } else {
+        nextCursor = `${last.createdAt}:${last.id}`;
+      }
     }
 
     return { items, nextCursor };

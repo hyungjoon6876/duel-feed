@@ -1,4 +1,5 @@
 import type { SqlExecutor } from '../db/sql-executor.ts';
+import { signCursor, verifyCursor } from '../cursor/signed-cursor.ts';
 
 // --- Types ---
 
@@ -65,7 +66,10 @@ const RETURNING_COLS = `id, report_id, appellant_user_id, reason, evidence_urls,
 // --- SQL-backed report appeal store ---
 
 export class SqlReportAppealStore {
-  constructor(private readonly db: SqlExecutor) {}
+  constructor(
+    private readonly db: SqlExecutor,
+    private readonly cursorSecret?: string,
+  ) {}
 
   async submit(input: {
     reportId: string;
@@ -118,10 +122,10 @@ export class SqlReportAppealStore {
   async list(opts: {
     status?: AppealStatus;
     limit: number;
-    cursor?: { createdAt: string; id: string };
+    cursor?: string;
   }): Promise<{
     items: ReportAppealRecord[];
-    nextCursor: { createdAt: string; id: string } | null;
+    nextCursor: string | null;
   }> {
     const params: unknown[] = [];
     const conditions: string[] = [];
@@ -132,7 +136,21 @@ export class SqlReportAppealStore {
     }
 
     if (opts.cursor) {
-      params.push(opts.cursor.createdAt, opts.cursor.id);
+      let createdAt: string;
+      let id: string;
+
+      if (this.cursorSecret) {
+        const verified = verifyCursor(opts.cursor, this.cursorSecret, 'appeals.list');
+        if (!verified.ok) return { items: [], nextCursor: null };
+        createdAt = verified.data.createdAt;
+        id = verified.data.id;
+      } else {
+        const parsed = JSON.parse(opts.cursor) as { createdAt: string; id: string };
+        createdAt = parsed.createdAt;
+        id = parsed.id;
+      }
+
+      params.push(createdAt, id);
       conditions.push(
         `(created_at, id) < ($${params.length - 1}, $${params.length})`,
       );
@@ -156,10 +174,17 @@ export class SqlReportAppealStore {
     const items = hasMore ? rows.slice(0, opts.limit) : rows;
     const records = items.map(rowToRecord);
 
-    let nextCursor: { createdAt: string; id: string } | null = null;
+    let nextCursor: string | null = null;
     if (hasMore) {
       const last = records[records.length - 1];
-      nextCursor = { createdAt: last.createdAt, id: last.id };
+      if (this.cursorSecret) {
+        nextCursor = signCursor(
+          { endpoint: 'appeals.list', createdAt: last.createdAt, id: last.id },
+          this.cursorSecret,
+        );
+      } else {
+        nextCursor = JSON.stringify({ createdAt: last.createdAt, id: last.id });
+      }
     }
 
     return { items: records, nextCursor };

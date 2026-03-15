@@ -51,6 +51,28 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  web:
+    image: ${WEB_IMAGE:-duel-feed/web:latest}
+    build: !reset null
+    read_only: true
+    user: "10001:10001"
+    cap_drop: ["ALL"]
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.5"
+    tmpfs:
+      - /tmp:size=50M
+    networks:
+      - edge
+      - core
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
   postgres:
     deploy:
       resources:

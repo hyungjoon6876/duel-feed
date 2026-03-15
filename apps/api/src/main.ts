@@ -1989,6 +1989,7 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
         );
       }
 
+      const characterBefore = characterStore.get(characterById[1]);
       const patched = characterStore.patch({ id: characterById[1], actorUserId: token.userId, actorRole, ...parsed.data });
       if (!patched.ok) {
         const status = patched.code === 'RESOURCE_NOT_FOUND' ? 404 : 403;
@@ -1998,6 +1999,33 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
           failure(patched.code, patched.code === 'FORBIDDEN' ? 'Character update denied' : 'Character not found', requestId),
           requestId
         );
+      }
+
+      if (actorRole === 'MODERATOR' || actorRole === 'ADMIN') {
+        const auditId = randomUUID();
+        auditLogStore.append({
+          id: auditId,
+          targetType: 'character',
+          targetId: patched.character.id,
+          action: 'update',
+          createdAt: patched.character.updatedAt,
+          metadata: {
+            requestId,
+            traceId: resolveTraceId(req, requestId),
+            actorRole: resolveActorRole(req),
+            reason: (parsed.data as { reason?: string }).reason ?? 'moderator_character_update',
+            before: {
+              name: characterBefore?.name ?? null,
+              summary: characterBefore?.summary ?? null,
+              visibility: characterBefore?.visibility ?? null
+            },
+            after: {
+              name: patched.character.name,
+              summary: patched.character.summary,
+              visibility: patched.character.visibility
+            }
+          }
+        });
       }
 
       return sendJson(res, 200, success(patched.character, requestId), requestId);
@@ -3405,7 +3433,7 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
           traceId: resolveTraceId(req, requestId),
           actorRole: resolveActorRole(req),
           reason: parsed.data.note,
-          before: { status: 'in_review' },
+          before: { status: previousStatus },
           after: { status: report.status }
         }
       });
@@ -3713,11 +3741,13 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
     const reportCreatedAtFrom = url.searchParams.get('reportCreatedAtFrom');
     const reportCreatedFromAlias = url.searchParams.get('reportCreatedFrom');
     const createdAtFrom = url.searchParams.get('createdAtFrom') ?? reportCreatedAtFrom ?? reportCreatedFromAlias;
-    const createdFrom = url.searchParams.get('createdFrom') ?? createdAtFrom ?? createdAt;
+    const dateFrom = url.searchParams.get('dateFrom');
+    const createdFrom = url.searchParams.get('createdFrom') ?? createdAtFrom ?? dateFrom ?? createdAt;
     const reportCreatedAtTo = url.searchParams.get('reportCreatedAtTo');
     const reportCreatedToAlias = url.searchParams.get('reportCreatedTo');
     const createdAtTo = url.searchParams.get('createdAtTo') ?? reportCreatedAtTo ?? reportCreatedToAlias;
-    const createdTo = url.searchParams.get('createdTo') ?? createdAtTo ?? createdAt;
+    const dateTo = url.searchParams.get('dateTo');
+    const createdTo = url.searchParams.get('createdTo') ?? createdAtTo ?? dateTo ?? createdAt;
     const reportResolvedAt = url.searchParams.get('reportResolvedAt');
     const reportResolved = url.searchParams.get('reportResolved');
     const resolvedAt = url.searchParams.get('resolvedAt') ?? reportResolvedAt ?? reportResolved;
@@ -4383,6 +4413,55 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
     return sendJson(res, 200, success({ items, limit }, requestId, { nextCursor }), requestId);
   }
 
+  if (req.method === 'GET' && url.pathname === '/api/v1/admin/moderation-actions') {
+    const token = parseAccessToken(req.headers.authorization?.toString());
+    if (!token) {
+      return sendJson(res, 401, failure('UNAUTHORIZED', 'Missing bearer token', requestId), requestId);
+    }
+
+    if (!isModeratorOrAdmin(req)) {
+      return sendJson(res, 403, failure('FORBIDDEN', 'Admin moderation actions access denied', requestId), requestId);
+    }
+
+    const limitRaw = url.searchParams.get('limit');
+    const limit = limitRaw ? Number(limitRaw) : LIST_LIMIT_DEFAULT;
+    if (!Number.isInteger(limit) || limit < 1 || limit > LIST_LIMIT_MAX) {
+      return sendJson(res, 400, failure('VALIDATION_ERROR', 'Invalid input', requestId, { reason: 'invalid_limit' }), requestId);
+    }
+
+    const filterTargetType = url.searchParams.get('targetType');
+    const filterAction = url.searchParams.get('action');
+    const filterDateFrom = url.searchParams.get('dateFrom');
+    const filterDateTo = url.searchParams.get('dateTo');
+
+    if (filterTargetType && !['report', 'match', 'comment'].includes(filterTargetType)) {
+      return sendJson(res, 400, failure('VALIDATION_ERROR', 'Invalid input', requestId, { reason: 'invalid_target_type_filter' }), requestId);
+    }
+
+    if (filterAction && !['limit', 'hide', 'restore', 'suspend_user', 'warn_user', 'archive', 'appeal_review'].includes(filterAction)) {
+      return sendJson(res, 400, failure('VALIDATION_ERROR', 'Invalid input', requestId, { reason: 'invalid_action_filter' }), requestId);
+    }
+
+    if (!isValidIsoDateTime(filterDateFrom) || !isValidIsoDateTime(filterDateTo)) {
+      return sendJson(res, 400, failure('VALIDATION_ERROR', 'Invalid input', requestId, { reason: 'invalid_date_filter' }), requestId);
+    }
+
+    if (filterDateFrom && filterDateTo && filterDateFrom > filterDateTo) {
+      return sendJson(res, 400, failure('VALIDATION_ERROR', 'Invalid input', requestId, { reason: 'invalid_date_range' }), requestId);
+    }
+
+    const filtered = moderationActions
+      .filter((entry) => (filterTargetType ? entry.targetType === filterTargetType : true))
+      .filter((entry) => (filterAction ? entry.action === filterAction : true))
+      .filter((entry) => (filterDateFrom ? entry.createdAt >= filterDateFrom : true))
+      .filter((entry) => (filterDateTo ? entry.createdAt <= filterDateTo : true))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+
+    const page = filtered.slice(0, limit);
+
+    return sendJson(res, 200, success({ items: page, total: filtered.length, limit }, requestId), requestId);
+  }
+
   if (req.method === 'GET' && url.pathname === '/api/v1/admin/legal-requests') {
     const token = parseAccessToken(req.headers.authorization?.toString());
     if (!token) {
@@ -4486,6 +4565,7 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
         targetType?: string;
         targetId?: string;
         note?: string;
+        reason?: string;
         dueAt?: string;
         legalHold?: boolean;
         legalHoldExpiresAt?: string;
@@ -4493,6 +4573,11 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
 
       if (!body.requestType || !body.requester || !body.targetType) {
         return sendJson(res, 400, failure('VALIDATION_ERROR', 'Invalid input', requestId, { reason: 'missing_required_fields' }), requestId);
+      }
+
+      const legalReason = typeof body.reason === 'string' ? body.reason.trim() : '';
+      if (!legalReason || legalReason.length < API_CONTRACT.REASON_MIN_LEN || legalReason.length > API_CONTRACT.REASON_MAX_LEN) {
+        return sendJson(res, 400, failure('VALIDATION_ERROR', 'reason must be 10-1000 characters', requestId, { reason: 'invalid_reason_length' }), requestId);
       }
 
       const legalHold = body.legalHold ?? false;
@@ -4527,7 +4612,7 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
           requestId,
           traceId: resolveTraceId(req, requestId),
           actorRole: resolveActorRole(req),
-          reason: 'legal_request_created',
+          reason: legalReason,
           before: { status: null },
           after: { status: created.status }
         }
@@ -4624,6 +4709,11 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
         return sendJson(res, 400, failure('VALIDATION_ERROR', 'Invalid input', requestId, { reason: 'missing_required_fields' }), requestId);
       }
 
+      const resolveReason = typeof body.reason === 'string' ? body.reason.trim() : '';
+      if (resolveReason.length < API_CONTRACT.REASON_MIN_LEN || resolveReason.length > API_CONTRACT.REASON_MAX_LEN) {
+        return sendJson(res, 400, failure('VALIDATION_ERROR', 'reason must be 10-1000 characters', requestId, { reason: 'invalid_reason_length' }), requestId);
+      }
+
       const legalBefore = legalRequestStore.getById(resolveLegalMatch[1]);
       const resolved = legalRequestStore.resolve({
         id: resolveLegalMatch[1],
@@ -4648,7 +4738,7 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
           requestId,
           traceId: resolveTraceId(req, requestId),
           actorRole: resolveActorRole(req),
-          reason: body.reason,
+          reason: resolveReason,
           before: { status: legalBefore?.status ?? null },
           after: { status: resolved.record.status }
         }
@@ -7001,11 +7091,29 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
         );
       }
 
+      const reevalAuditId = randomUUID();
+      auditLogStore.append({
+        id: reevalAuditId,
+        targetType: 'match',
+        targetId: reevaluated.match.id,
+        action: 're_evaluate',
+        createdAt: operation.createdAt,
+        metadata: {
+          requestId,
+          traceId: resolveTraceId(req, requestId),
+          actorRole: resolveActorRole(req),
+          reason: body.reason,
+          before: { status: reevaluated.previous.status },
+          after: { status: reevaluated.match.status, operationId: operation.id }
+        }
+      });
+
       const responseBody = success(
         {
           id: reevaluated.match.id,
           status: reevaluated.match.status,
-          operationId: operation.id
+          operationId: operation.id,
+          auditId: reevalAuditId
         },
         requestId,
         { links: { status: `/api/v1/operations/${operation.id}` } }

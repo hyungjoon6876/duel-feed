@@ -35,7 +35,7 @@ DROP TRIGGER IF EXISTS trg_report_appeal_reviews_append_only_update ON report_ap
 DROP TRIGGER IF EXISTS trg_report_appeal_reviews_append_only_delete ON report_appeal_reviews;
 CREATE TRIGGER trg_report_appeal_reviews_append_only_update
   BEFORE UPDATE ON report_appeal_reviews
-  FOR EACH ROW EXECUTE FUNCTION prevent_append_only_change();
+  FOR EACH ROW EXECUTE FUNCTION prevent_append_only_mutation();
 CREATE TRIGGER trg_report_appeal_reviews_append_only_delete
   BEFORE DELETE ON report_appeal_reviews
-  FOR EACH ROW EXECUTE FUNCTION prevent_append_only_change();
+  FOR EACH ROW EXECUTE FUNCTION prevent_append_only_mutation();

@@ -42,8 +42,10 @@ export default function AdminNewCharacterPage() {
   const [tagline, setTagline] = useState('');
   const [summary, setSummary] = useState('');
   const [stats, setStats] = useState<CharacterStats>({ ...DEFAULT_STATS });
-  const [specialAbilities, setSpecialAbilities] = useState('');
+  const [abilities, setAbilities] = useState('');
+  const [fightingStyle, setFightingStyle] = useState('');
   const [weaknesses, setWeaknesses] = useState('');
+  const [lore, setLore] = useState('');
   const [visibility, setVisibility] = useState<'public' | 'unlisted' | 'private'>('public');
   const [isOriginalConfirmed, setIsOriginalConfirmed] = useState(true);
   const [traits, setTraits] = useState<{ key: string; value: string }[]>([]);
@@ -139,8 +141,10 @@ export default function AdminNewCharacterPage() {
         tagline: tagline.trim(),
         summary: summary.trim(),
         stats,
-        specialAbilities: specialAbilities.trim() || undefined,
+        abilities: abilities.trim() || undefined,
+        fightingStyle: fightingStyle.trim() || undefined,
         weaknesses: weaknesses.trim() || undefined,
+        lore: lore.trim() || undefined,
         visibility,
         isOriginalConfirmed,
         traits: Object.keys(traitsObj).length > 0 ? traitsObj : undefined,
@@ -364,37 +368,67 @@ export default function AdminNewCharacterPage() {
               </div>
             </Card>
 
-            {/* Abilities & Weaknesses */}
+            {/* Character Profile (LLM 판정용) */}
             <Card>
               <h2 className="mb-4 text-sm font-bold uppercase tracking-wider text-zinc-400">
-                Abilities & Weaknesses
+                캐릭터 프로필 (AI 대결 판정에 사용)
               </h2>
               <div className="space-y-4">
                 <div>
                   <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                    Special Abilities
+                    능력/기술 상세
                   </label>
                   <textarea
-                    value={specialAbilities}
-                    onChange={(e) => setSpecialAbilities(e.target.value)}
-                    rows={3}
+                    value={abilities}
+                    onChange={(e) => setAbilities(e.target.value)}
+                    rows={4}
                     maxLength={2000}
-                    placeholder="Describe special abilities..."
+                    placeholder="초음속 이동이 가능하며, 10km 반경의 중력장을 조작할 수 있다. 에너지 흡수를 통해 상대의 공격을 자신의 힘으로 전환..."
                     className="w-full resize-none rounded-xl border border-zinc-700 bg-zinc-800/50 px-4 py-3 text-sm text-zinc-100 placeholder-zinc-500 outline-none transition-colors focus:border-violet-500/50"
                   />
+                  <p className="mt-1 text-xs text-zinc-500">{abilities.length}/2000</p>
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                    Weaknesses
+                    전투 스타일
+                  </label>
+                  <textarea
+                    value={fightingStyle}
+                    onChange={(e) => setFightingStyle(e.target.value)}
+                    rows={3}
+                    maxLength={1000}
+                    placeholder="원거리에서 중력파를 이용한 견제 후 순간이동으로 근접 전투로 전환하는 패턴. 방어보다 공격을 선호..."
+                    className="w-full resize-none rounded-xl border border-zinc-700 bg-zinc-800/50 px-4 py-3 text-sm text-zinc-100 placeholder-zinc-500 outline-none transition-colors focus:border-violet-500/50"
+                  />
+                  <p className="mt-1 text-xs text-zinc-500">{fightingStyle.length}/1000</p>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                    약점
                   </label>
                   <textarea
                     value={weaknesses}
                     onChange={(e) => setWeaknesses(e.target.value)}
                     rows={3}
-                    maxLength={2000}
-                    placeholder="Describe weaknesses..."
+                    maxLength={1000}
+                    placeholder="물 속성 공격에 취약하고, 능력 사용 후 5분간 무방비 상태. 장시간 전투 시 체력 소모가 극심..."
                     className="w-full resize-none rounded-xl border border-zinc-700 bg-zinc-800/50 px-4 py-3 text-sm text-zinc-100 placeholder-zinc-500 outline-none transition-colors focus:border-violet-500/50"
                   />
+                  <p className="mt-1 text-xs text-zinc-500">{weaknesses.length}/1000</p>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                    배경 스토리
+                  </label>
+                  <textarea
+                    value={lore}
+                    onChange={(e) => setLore(e.target.value)}
+                    rows={4}
+                    maxLength={2000}
+                    placeholder="은하 연합군 출신의 전직 사령관으로, 금지된 중력 실험 사고로 초능력을 얻었다..."
+                    className="w-full resize-none rounded-xl border border-zinc-700 bg-zinc-800/50 px-4 py-3 text-sm text-zinc-100 placeholder-zinc-500 outline-none transition-colors focus:border-violet-500/50"
+                  />
+                  <p className="mt-1 text-xs text-zinc-500">{lore.length}/2000</p>
                 </div>
               </div>
             </Card>

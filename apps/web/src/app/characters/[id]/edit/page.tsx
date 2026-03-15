@@ -51,19 +51,22 @@ export default function EditCharacterPage() {
     fetchCharacter();
   }, [fetchCharacter]);
 
-  // Guard: owner or MODERATOR+
+  // Guard: admin/mod users are redirected to the admin edit page;
+  // non-admin users cannot edit characters
   useEffect(() => {
-    if (!authLoading && character && user) {
-      const isOwner = user.id === character.creatorId;
+    if (!authLoading && user) {
       const isMod = user.role === 'MODERATOR' || user.role === 'ADMIN';
-      if (!isOwner && !isMod) {
-        router.replace(`/characters/${params.id}`);
+      if (isMod) {
+        router.replace(`/admin/characters/${params.id}/edit`);
+        return;
       }
+      // Non-admin users cannot edit characters
+      router.replace(`/characters/${params.id}`);
     }
     if (!authLoading && !user) {
       router.replace('/login');
     }
-  }, [user, authLoading, character, router, params.id]);
+  }, [user, authLoading, router, params.id]);
 
   function updateStat(key: keyof CharacterStats, value: number) {
     setStats((prev) => ({ ...prev, [key]: value }));

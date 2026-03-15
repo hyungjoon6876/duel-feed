@@ -7,6 +7,7 @@ import { RoleGuard } from '@/lib/role-guard';
 // ── Sidebar links ─────────────────────────────────────────────────
 
 const sidebarLinks = [
+  { href: '/admin/characters', label: 'Characters', minRole: 'ADMIN' as const },
   { href: '/admin/reports', label: 'Reports', minRole: 'MODERATOR' as const },
   { href: '/admin/appeals', label: 'Appeals', minRole: 'ADMIN' as const },
   { href: '/admin/legal', label: 'Legal Requests', minRole: 'ADMIN' as const },
@@ -15,6 +16,14 @@ const sidebarLinks = [
 ];
 
 // ── SVG icons ─────────────────────────────────────────────────────
+
+function CharactersIcon({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 20 20" fill="currentColor">
+      <path fillRule="evenodd" d="M10 9a3 3 0 100-6 3 3 0 000 6zm-7 9a7 7 0 1114 0H3z" clipRule="evenodd" />
+    </svg>
+  );
+}
 
 function ReportsIcon({ className }: { className?: string }) {
   return (
@@ -57,6 +66,7 @@ function ApprovalsIcon({ className }: { className?: string }) {
 }
 
 const iconMap: Record<string, React.ComponentType<{ className?: string }>> = {
+  '/admin/characters': CharactersIcon,
   '/admin/reports': ReportsIcon,
   '/admin/appeals': AppealsIcon,
   '/admin/legal': LegalIcon,

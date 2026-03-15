@@ -96,6 +96,17 @@ export function Nav() {
                   >
                     My Matches
                   </a>
+                  {(user.role === 'ADMIN' || user.role === 'MODERATOR') && (
+                    <>
+                      <div className="my-1 border-t border-zinc-800" />
+                      <a
+                        href="/admin/characters"
+                        className="block px-4 py-2 text-sm text-amber-400 transition-colors hover:bg-zinc-800 hover:text-amber-300"
+                      >
+                        Admin Panel
+                      </a>
+                    </>
+                  )}
                   <div className="my-1 border-t border-zinc-800" />
                   <button
                     type="button"

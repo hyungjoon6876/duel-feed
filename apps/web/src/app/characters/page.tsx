@@ -6,12 +6,16 @@ import { CharacterCard } from '@/components/character-card';
 import { Pagination } from '@/components/pagination';
 import { Button } from '@/components/button';
 import { apiFetch } from '@/lib/api-client';
+import { useAuth } from '@/lib/auth-context';
 import type { Character } from '@/lib/types';
 
 export default function CharactersPage() {
+  const { user } = useAuth();
   const [characters, setCharacters] = useState<Character[]>([]);
   const [nextCursor, setNextCursor] = useState<string | undefined>();
   const [loading, setLoading] = useState(true);
+
+  const isAdmin = user?.role === 'ADMIN' || user?.role === 'MODERATOR';
 
   const fetchCharacters = useCallback(async (cursor?: string, reset = false) => {
     setLoading(true);
@@ -42,18 +46,20 @@ export default function CharactersPage() {
             <span className="text-fuchsia-400">Character</span>{' '}
             <span className="text-zinc-100">Gallery</span>
           </h1>
-          <a href="/characters/new">
-            <Button variant="primary" size="sm">
-              + New Character
-            </Button>
-          </a>
+          {isAdmin && (
+            <a href="/admin/characters/new">
+              <Button variant="primary" size="sm">
+                + New Character
+              </Button>
+            </a>
+          )}
         </div>
 
         {/* Grid */}
         {!loading && characters.length === 0 ? (
           <div className="py-20 text-center">
             <p className="text-lg text-zinc-500">No characters yet.</p>
-            <p className="mt-2 text-sm text-zinc-600">Create the first character!</p>
+            <p className="mt-2 text-sm text-zinc-600">Characters are added by the admin team. Check back soon!</p>
           </div>
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

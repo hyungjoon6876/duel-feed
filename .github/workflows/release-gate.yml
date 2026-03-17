@@ -1,40 +1,138 @@
-name: release-gate
+name: Release Gate
 
 on:
-  pull_request:
   push:
-    branches:
-      - main
+    branches: [main, feat/*]
+  pull_request:
+    branches: [main]
 
 permissions:
   contents: read
 
 jobs:
-  gate:
+  typecheck:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @duel-feed/types typecheck
+      - run: pnpm --filter @duel-feed/config typecheck
+      - run: pnpm --filter @duel-feed/api typecheck
+      - run: pnpm --filter @duel-feed/worker typecheck
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+  unit-test:
+    needs: typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
         with:
-          version: 10.6.0
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: API unit tests (excluding integration)
+        run: cd apps/api && bash -c 'node --import tsx --test $(ls src/**/*.test.ts | grep -v integration)'
+      - name: Worker unit tests
+        run: cd apps/worker && node --import tsx --test 'src/**/*.test.ts'
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+  integration-test:
+    needs: unit-test
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: duel_feed_test
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U test" --health-interval 5s --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Run Prisma migrations
+        run: cd packages/db && npx prisma migrate deploy
+        env:
+          DATABASE_URL: postgresql://test:test@localhost:5432/duel_feed_test
+      - name: API integration tests
+        run: cd apps/api && node --import tsx --test 'src/**/*.integration.test.ts'
+        env:
+          DATABASE_URL: postgresql://test:test@localhost:5432/duel_feed_test
+          REDIS_URL: redis://localhost:6379
 
-      - name: Run release gate
-        run: bash scripts/ops/release-gate.sh
+  contract-test:
+    needs: unit-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Schemathesis
+        run: pip install schemathesis
+      - name: Validate OpenAPI spec (dry-run)
+        run: bash tests/contract/run-contract.sh --dry-run
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: contract-report
+          path: artifacts/contract-report.json
 
-      - name: Upload gate artifacts
-        if: always() && hashFiles('artifacts/release-gate/**') != ''
-        uses: actions/upload-artifact@v4
+  security-headers:
+    needs: unit-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Security headers test
+        run: node --import tsx --test tests/security/http-headers.test.ts
+        env:
+          SECURITY_TEST_ENABLED: '1'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: security-http-report
+          path: artifacts/security-http-report.json
+
+  compliance-gate:
+    needs: unit-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/ops/compliance-gate.sh
+      - run: bash scripts/ops/legal-docs-gate.sh
+
+  artifacts:
+    needs: [integration-test, contract-test, security-headers, compliance-gate]
+    runs-on: ubuntu-latest
+    if: always()
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts/
+          merge-multiple: true
+      - uses: actions/upload-artifact@v4
         with:
           name: release-gate-artifacts
-          path: artifacts/release-gate/
+          path: artifacts/

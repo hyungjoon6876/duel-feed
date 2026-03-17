@@ -1,0 +1,121 @@
+# infra/docker/docker-compose.prod.yml
+# Usage: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+
+services:
+  api:
+    image: ${API_IMAGE:-duel-feed/api:latest}
+    build: !reset null
+    read_only: true
+    user: "10001:10001"
+    cap_drop: ["ALL"]
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "1.0"
+        reservations:
+          memory: 256M
+    environment:
+      NODE_ENV: production
+      API_PORT: 18080
+    tmpfs:
+      - /tmp:size=50M
+    networks:
+      - core
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  worker:
+    image: ${WORKER_IMAGE:-duel-feed/worker:latest}
+    build: !reset null
+    read_only: true
+    user: "10001:10001"
+    cap_drop: ["ALL"]
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "1.0"
+    environment:
+      NODE_ENV: production
+    tmpfs:
+      - /tmp:size=50M
+    networks:
+      - core
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  web:
+    image: ${WEB_IMAGE:-duel-feed/web:latest}
+    build: !reset null
+    read_only: true
+    user: "10001:10001"
+    cap_drop: ["ALL"]
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.5"
+    tmpfs:
+      - /tmp:size=50M
+    networks:
+      - edge
+      - core
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  postgres:
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    networks:
+      - core
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+  redis:
+    command: >
+      redis-server
+      --appendonly yes
+      --maxmemory 256mb
+      --maxmemory-policy allkeys-lru
+      --requirepass ${REDIS_PASSWORD:-}
+    deploy:
+      resources:
+        limits:
+          memory: 300M
+    networks:
+      - core
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    command: tunnel --config /etc/cloudflared/config.yml run
+    volumes:
+      - ./cloudflared:/etc/cloudflared:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - edge
+      - core
+    restart: unless-stopped
+
+networks:
+  edge:
+    driver: bridge
+  core:
+    driver: bridge
+    internal: true

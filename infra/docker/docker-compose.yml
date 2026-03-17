@@ -59,6 +59,19 @@ services:
       redis:
         condition: service_healthy
 
+  web:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.web
+    ports:
+      - "3210:3210"
+    environment:
+      API_URL: http://api:18080
+      NODE_ENV: development
+    depends_on:
+      api:
+        condition: service_started
+
 volumes:
   pg_data:
   redis_data:

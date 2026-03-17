@@ -11,11 +11,21 @@ type MatchDbRow = {
   description: string | null;
   left_id: string;
   left_name: string;
+  left_summary: string;
   left_core_stats: Record<string, number>;
+  left_abilities: string;
+  left_fighting_style: string;
+  left_weaknesses: string;
+  left_lore: string;
   left_traits: Record<string, unknown>;
   right_id: string;
   right_name: string;
+  right_summary: string;
   right_core_stats: Record<string, number>;
+  right_abilities: string;
+  right_fighting_style: string;
+  right_weaknesses: string;
+  right_lore: string;
   right_traits: Record<string, unknown>;
 };
 
@@ -34,11 +44,21 @@ export class SqlMatchStateAdapter implements MatchStateAdapter {
         m.description,
         lc.id   AS left_id,
         lc.name AS left_name,
+        lc.summary AS left_summary,
         lc.core_stats AS left_core_stats,
+        lc.abilities AS left_abilities,
+        lc.fighting_style AS left_fighting_style,
+        lc.weaknesses AS left_weaknesses,
+        lc.lore AS left_lore,
         lc.traits AS left_traits,
         rc.id   AS right_id,
         rc.name AS right_name,
+        rc.summary AS right_summary,
         rc.core_stats AS right_core_stats,
+        rc.abilities AS right_abilities,
+        rc.fighting_style AS right_fighting_style,
+        rc.weaknesses AS right_weaknesses,
+        rc.lore AS right_lore,
         rc.traits AS right_traits
       FROM matches m
       JOIN characters lc ON lc.id = m.left_character_id
@@ -59,13 +79,23 @@ export class SqlMatchStateAdapter implements MatchStateAdapter {
       leftCharacter: {
         id: row.left_id,
         name: row.left_name,
+        summary: row.left_summary,
         coreStats: row.left_core_stats,
+        abilities: row.left_abilities,
+        fightingStyle: row.left_fighting_style,
+        weaknesses: row.left_weaknesses,
+        lore: row.left_lore,
         traits: row.left_traits,
       },
       rightCharacter: {
         id: row.right_id,
         name: row.right_name,
+        summary: row.right_summary,
         coreStats: row.right_core_stats,
+        abilities: row.right_abilities,
+        fightingStyle: row.right_fighting_style,
+        weaknesses: row.right_weaknesses,
+        lore: row.right_lore,
         traits: row.right_traits,
       },
     };

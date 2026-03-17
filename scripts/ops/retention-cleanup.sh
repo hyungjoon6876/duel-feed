@@ -235,6 +235,10 @@ if $DRY_RUN; then
   delete where (revoked_at is not null or expires_at <= now())
     and coalesce(revoked_at, expires_at) <= now() - interval '${AUTH_SESSION_RETENTION_DAYS} days'
     and user is not under legal hold (users.legal_hold_until > now())
+
+[DRY-RUN] target=report_targets_drift_repair
+  compare report_targets counts vs actual reports aggregate
+  repair discrepancies if found
 EOF
   exit 0
 fi
@@ -249,5 +253,76 @@ AUTH_JSON=$(run_delete_loop \
   "auth_sessions" \
   "with candidate as (\n     select s.id, coalesce(s.revoked_at, s.expires_at) as cutoff_at\n     from auth_sessions s\n     join users u on u.id = s.user_id\n     where (s.revoked_at is not null or s.expires_at <= now())\n       and coalesce(s.revoked_at, s.expires_at) <= now() - make_interval(days => :retention_days::int)\n       and (u.legal_hold_until is null or u.legal_hold_until <= now())\n     order by cutoff_at asc\n     limit :batch\n   ), deleted as (\n     delete from auth_sessions s\n     using candidate c\n     where s.id = c.id\n     returning c.cutoff_at\n   )\n   select count(*)::text || '|' || coalesce(min(cutoff_at)::text, 'null')\n   from deleted;")
 
+# report_targets drift repair (FR-18)
+# Compares report_targets counts vs actual reports aggregate and repairs discrepancies
+DRIFT_STARTED_MS=$(python3 - <<'PY'
+import time
+print(int(time.time() * 1000))
+PY
+)
+
+DRIFT_COUNT=$(psql "$DB_URL" -v ON_ERROR_STOP=1 -tA -c "
+  SELECT count(*)::int
+  FROM report_targets rt
+  LEFT JOIN (
+    SELECT target_type, target_id,
+      COUNT(*) FILTER (WHERE status = 'open') AS open_cnt,
+      COUNT(*) FILTER (WHERE status = 'in_review') AS review_cnt,
+      COUNT(*) AS total_cnt,
+      COUNT(DISTINCT reporter_user_id) AS distinct_cnt
+    FROM reports GROUP BY target_type, target_id
+  ) actual ON rt.target_type = actual.target_type AND rt.target_id = actual.target_id
+  WHERE rt.open_count != COALESCE(actual.open_cnt, 0)
+    OR rt.in_review_count != COALESCE(actual.review_cnt, 0)
+    OR rt.total_count != COALESCE(actual.total_cnt, 0)
+    OR rt.distinct_reporter_count != COALESCE(actual.distinct_cnt, 0);
+" 2>/dev/null || echo "0")
+
+DRIFT_COUNT="${DRIFT_COUNT//[[:space:]]/}"
+if [[ -z "$DRIFT_COUNT" ]]; then
+  DRIFT_COUNT=0
+fi
+
+DRIFT_REPAIRED=0
+if (( DRIFT_COUNT > 0 )); then
+  DRIFT_REPAIRED=$(psql "$DB_URL" -v ON_ERROR_STOP=1 -tA -c "
+    UPDATE report_targets rt SET
+      open_count = COALESCE(actual.open_cnt, 0),
+      in_review_count = COALESCE(actual.review_cnt, 0),
+      total_count = COALESCE(actual.total_cnt, 0),
+      distinct_reporter_count = COALESCE(actual.distinct_cnt, 0)
+    FROM (
+      SELECT target_type, target_id,
+        COUNT(*) FILTER (WHERE status = 'open') AS open_cnt,
+        COUNT(*) FILTER (WHERE status = 'in_review') AS review_cnt,
+        COUNT(*) AS total_cnt,
+        COUNT(DISTINCT reporter_user_id) AS distinct_cnt
+      FROM reports GROUP BY target_type, target_id
+    ) actual
+    WHERE rt.target_type = actual.target_type
+      AND rt.target_id = actual.target_id
+      AND (rt.open_count != actual.open_cnt
+        OR rt.in_review_count != actual.review_cnt
+        OR rt.total_count != actual.total_cnt
+        OR rt.distinct_reporter_count != actual.distinct_cnt);
+    SELECT count(*)::int FROM report_targets WHERE TRUE;
+  " 2>/dev/null | tail -n 1 || echo "0")
+
+  DRIFT_REPAIRED="${DRIFT_REPAIRED//[[:space:]]/}"
+  if [[ -z "$DRIFT_REPAIRED" ]]; then
+    DRIFT_REPAIRED=0
+  fi
+fi
+
+DRIFT_ENDED_MS=$(python3 - <<'PY'
+import time
+print(int(time.time() * 1000))
+PY
+)
+
+DRIFT_DURATION_MS=$((DRIFT_ENDED_MS - DRIFT_STARTED_MS))
+DRIFT_JSON="{\"job\":\"$JOB_NAME\",\"target\":\"report_targets_drift_repair\",\"discrepancies_found\":$DRIFT_COUNT,\"repaired\":$DRIFT_REPAIRED,\"duration_ms\":$DRIFT_DURATION_MS}"
+
 echo "$IDEMP_JSON"
 echo "$AUTH_JSON"
+echo "$DRIFT_JSON"

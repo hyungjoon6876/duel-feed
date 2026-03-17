@@ -1,5 +1,6 @@
 import type { SqlExecutor } from '../db/sql-executor.ts';
 import type { LegalRequestRecord, LegalRequestStatus, LegalRequestType } from './legal-request-store.ts';
+import { signCursor, verifyCursor } from '../cursor/signed-cursor.ts';
 
 // --- DB row shape ---
 
@@ -63,7 +64,10 @@ type CreateInput = {
 };
 
 export class SqlLegalRequestStore {
-  constructor(private readonly db: SqlExecutor) {}
+  constructor(
+    private readonly db: SqlExecutor,
+    private readonly cursorSecret?: string,
+  ) {}
 
   async list(
     opts: ListOpts,
@@ -77,7 +81,17 @@ export class SqlLegalRequestStore {
     }
 
     if (opts.cursor) {
-      params.push(opts.cursor);
+      let createdAt: string;
+
+      if (this.cursorSecret) {
+        const verified = verifyCursor(opts.cursor, this.cursorSecret, 'legal.list');
+        if (!verified.ok) return { items: [], nextCursor: null };
+        createdAt = verified.data.createdAt;
+      } else {
+        createdAt = opts.cursor;
+      }
+
+      params.push(createdAt);
       conditions.push(`created_at < $${params.length}`);
     }
 
@@ -101,7 +115,14 @@ export class SqlLegalRequestStore {
     let nextCursor: string | null = null;
     if (hasMore) {
       const last = records[records.length - 1];
-      nextCursor = last.createdAt;
+      if (this.cursorSecret) {
+        nextCursor = signCursor(
+          { endpoint: 'legal.list', createdAt: last.createdAt },
+          this.cursorSecret,
+        );
+      } else {
+        nextCursor = last.createdAt;
+      }
     }
 
     return { items: records, nextCursor };

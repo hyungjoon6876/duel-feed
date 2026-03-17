@@ -30,8 +30,20 @@ if $DRY_RUN; then
   exit 0
 fi
 
-mkdir -p "$OUT_DIR"
+ARTIFACT_DIR="${ARTIFACT_DIR:-artifacts}"
+REPORT_PATH="${ARTIFACT_DIR}/backup-report.json"
+mkdir -p "$OUT_DIR" "$ARTIFACT_DIR"
 
+START_TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 pg_dump -Fc -f "$DUMP_PATH" "$DB_URL"
 shasum -a 256 "$DUMP_PATH" > "$SUM_PATH"
-echo "[OK] backup created: $DUMP_PATH"
+DUMP_SIZE="$(wc -c < "$DUMP_PATH" | tr -d ' ')"
+CHECKSUM="$(cut -d' ' -f1 < "$SUM_PATH")"
+END_TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+cat > "$REPORT_PATH" <<REPORT
+{"check":"backup","status":"pass","startedAt":"${START_TS}","completedAt":"${END_TS}","dumpPath":"${DUMP_PATH}","dumpSizeBytes":${DUMP_SIZE},"sha256":"${CHECKSUM}"}
+REPORT
+
+echo "[OK] backup created: $DUMP_PATH ($DUMP_SIZE bytes)"
+echo "[OK] report: $REPORT_PATH"

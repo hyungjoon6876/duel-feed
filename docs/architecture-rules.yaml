@@ -1,0 +1,58 @@
+# 아키텍처 구조 규칙
+# 생성: harness-constrain | 검증: repo-gardener
+# 스키마: rules-schema.md 참조
+# 현재 위반: 0건 (기존 패턴 고정)
+
+version: 1
+rules:
+  - id: app-isolation
+    type: import-direction
+    scope: global
+    description: "앱 패키지 간 직접 임포트 금지 (api↔worker↔web)"
+    deny:
+      - from: "apps/api/**"
+        to: ["apps/worker/**", "apps/web/**"]
+      - from: "apps/worker/**"
+        to: ["apps/api/**", "apps/web/**"]
+      - from: "apps/web/**"
+        to: ["apps/api/**", "apps/worker/**"]
+
+  - id: shared-package-purity
+    type: import-direction
+    scope: global
+    description: "공유 패키지(types, config, db)는 앱 패키지를 임포트할 수 없다"
+    deny:
+      - from: "packages/**"
+        to: ["apps/**"]
+
+  - id: api-domain-isolation
+    type: import-direction
+    scope: module
+    modules: [apps/api]
+    description: "API 도메인 스토어 간 직접 임포트 금지. 공유 유틸(cursor/, db/, metrics/)은 허용"
+    deny:
+      - from: "apps/api/src/matches/**"
+        to: ["apps/api/src/reports/**", "apps/api/src/comments/**", "apps/api/src/votes/**"]
+      - from: "apps/api/src/reports/**"
+        to: ["apps/api/src/matches/**", "apps/api/src/comments/**", "apps/api/src/votes/**"]
+      - from: "apps/api/src/comments/**"
+        to: ["apps/api/src/matches/**", "apps/api/src/reports/**", "apps/api/src/votes/**"]
+
+  - id: worker-handler-independence
+    type: import-direction
+    scope: module
+    modules: [apps/worker]
+    description: "Worker 핸들러 간 직접 임포트 금지. 각 핸들러는 독립적으로 동작한다"
+    deny:
+      - from: "apps/worker/src/handlers/**"
+        to: ["apps/worker/src/handlers/**"]
+
+  - id: no-console-log-in-prod
+    type: method-call-forbidden
+    scope: global
+    description: "소스 코드에서 console.log 직접 사용 금지. 구조화 로깅 사용"
+    pattern: "apps/**/src/**/*.ts"
+    forbidden_patterns:
+      - regex: "console\\.log\\("
+        message: "console.log 대신 구조화 로깅(JSON.stringify({level, msg, ...}))을 사용하세요"
+    exclude_paths: ["**/*.test.ts", "**/main.ts"]

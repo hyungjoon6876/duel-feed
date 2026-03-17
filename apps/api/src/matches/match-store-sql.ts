@@ -1,5 +1,6 @@
 import type { SqlExecutor } from '../db/sql-executor.ts';
 import type { MatchRecord, MatchStatus } from './match-store.ts';
+import { signCursor, verifyCursor } from '../cursor/signed-cursor.ts';
 
 // --- DB row shapes ---
 
@@ -54,12 +55,15 @@ type CreateMatchInput = {
 
 type ListMatchOpts = {
   limit: number;
-  cursor?: { publishedAt: string; id: string };
+  cursor?: string;
   status?: MatchStatus;
 };
 
 export class SqlMatchStore {
-  constructor(private readonly db: SqlExecutor) {}
+  constructor(
+    private readonly db: SqlExecutor,
+    private readonly cursorSecret?: string,
+  ) {}
 
   async get(id: string): Promise<MatchRecord | null> {
     const row = await this.db.queryOne<MatchRow>(
@@ -115,7 +119,7 @@ export class SqlMatchStore {
 
   async list(
     opts: ListMatchOpts,
-  ): Promise<{ items: MatchRecord[]; nextCursor: { publishedAt: string; id: string } | null }> {
+  ): Promise<{ items: MatchRecord[]; nextCursor: string | null }> {
     const params: unknown[] = [];
     const conditions: string[] = ['published_at IS NOT NULL'];
 
@@ -125,7 +129,22 @@ export class SqlMatchStore {
     }
 
     if (opts.cursor) {
-      params.push(opts.cursor.publishedAt, opts.cursor.id);
+      let publishedAt: string;
+      let id: string;
+
+      if (this.cursorSecret) {
+        const verified = verifyCursor(opts.cursor, this.cursorSecret, 'matches.list');
+        if (!verified.ok) return { items: [], nextCursor: null };
+        publishedAt = verified.data.publishedAt;
+        id = verified.data.id;
+      } else {
+        // Backward compatibility: parse raw JSON cursor
+        const parsed = JSON.parse(opts.cursor) as { publishedAt: string; id: string };
+        publishedAt = parsed.publishedAt;
+        id = parsed.id;
+      }
+
+      params.push(publishedAt, id);
       conditions.push(
         `(published_at, id) < ($${params.length - 1}, $${params.length})`,
       );
@@ -149,10 +168,17 @@ export class SqlMatchStore {
     const items = hasMore ? rows.slice(0, opts.limit) : rows;
     const records = items.map(rowToRecord);
 
-    let nextCursor: { publishedAt: string; id: string } | null = null;
+    let nextCursor: string | null = null;
     if (hasMore) {
       const last = records[records.length - 1];
-      nextCursor = { publishedAt: last.publishedAt!, id: last.id };
+      if (this.cursorSecret) {
+        nextCursor = signCursor(
+          { endpoint: 'matches.list', publishedAt: last.publishedAt!, id: last.id },
+          this.cursorSecret,
+        );
+      } else {
+        nextCursor = JSON.stringify({ publishedAt: last.publishedAt!, id: last.id });
+      }
     }
 
     return { items: records, nextCursor };

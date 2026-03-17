@@ -1,0 +1,30 @@
+FROM node:lts-alpine AS base
+RUN corepack enable && corepack prepare pnpm@10.6.0 --activate
+WORKDIR /app
+
+COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
+COPY packages/types/package.json packages/types/
+COPY packages/config/package.json packages/config/
+COPY apps/web/package.json apps/web/
+
+RUN pnpm install --frozen-lockfile --prod=false
+
+COPY packages/ packages/
+COPY apps/web/ apps/web/
+
+RUN cd apps/web && pnpm build
+
+FROM node:lts-alpine AS runner
+WORKDIR /app
+
+ENV NODE_ENV=production
+ENV NEXT_TELEMETRY_DISABLED=1
+
+COPY --from=base /app/apps/web/.next/standalone ./
+COPY --from=base /app/apps/web/.next/static ./apps/web/.next/static
+
+EXPOSE 3210
+ENV PORT=3210
+ENV HOSTNAME="0.0.0.0"
+
+CMD ["node", "apps/web/server.js"]

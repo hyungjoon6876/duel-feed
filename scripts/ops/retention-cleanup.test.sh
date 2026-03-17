@@ -10,6 +10,7 @@ DRY_RUN_OUTPUT="$($SCRIPT --dry-run)"
 printf '%s' "$DRY_RUN_OUTPUT" | grep -q '^\[DRY-RUN\] retention cleanup configuration$'
 printf '%s' "$DRY_RUN_OUTPUT" | grep -q '^  batch_size=500$'
 printf '%s' "$DRY_RUN_OUTPUT" | grep -q '^\[DRY-RUN\] target=idempotency_keys$'
+printf '%s' "$DRY_RUN_OUTPUT" | grep -q '^\[DRY-RUN\] target=report_targets_drift_repair$'
 
 IDEMP_COUNT_FILE="$TMP_DIR/idempotency-count"
 AUTH_COUNT_FILE="$TMP_DIR/auth-count"
@@ -19,7 +20,10 @@ printf '0' > "$AUTH_COUNT_FILE"
 cat > "$TMP_DIR/psql" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
-if printf '%s\n' "\$@" | grep -q 'idempotency_keys'; then
+if printf '%s\n' "\$@" | grep -q 'report_targets'; then
+  # drift repair: return 0 discrepancies found (no drift)
+  printf '0\n'
+elif printf '%s\n' "\$@" | grep -q 'idempotency_keys'; then
   count=\$(cat "$IDEMP_COUNT_FILE")
   if [[ "\$count" == "0" ]]; then
     printf '1' > "$IDEMP_COUNT_FILE"
@@ -48,6 +52,7 @@ reset_mock_counts
 RUN_OUTPUT="$(PATH="$TMP_DIR:$PATH" DATABASE_URL='postgresql://inline-host' "$SCRIPT")"
 printf '%s' "$RUN_OUTPUT" | grep -q '"target":"idempotency_keys","deleted_rows":2'
 printf '%s' "$RUN_OUTPUT" | grep -q '"target":"auth_sessions","deleted_rows":1'
+printf '%s' "$RUN_OUTPUT" | grep -q '"target":"report_targets_drift_repair","discrepancies_found":0'
 
 cat > "$TMP_DIR/live.env" <<'EOF'
 DATABASE_URL=postgresql://env-file-host

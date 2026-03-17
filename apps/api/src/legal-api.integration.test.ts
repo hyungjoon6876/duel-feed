@@ -48,7 +48,8 @@ test('legal request create/list/resolve flow works for privacy officer admin wit
       requester: 'privacy@example.com',
       targetType: 'user',
       targetId: '11111111-1111-4111-8111-111111111111',
-      note: 'user requested erasure'
+      note: 'user requested erasure',
+      reason: 'GDPR erasure request from verified account holder'
     })
   });
 
@@ -150,7 +151,8 @@ test('legal request resolve requires dual-control approval headers', async () =>
       requester: 'dual-control@example.com',
       targetType: 'user',
       targetId: '11111111-1111-4111-8111-111111111118',
-      note: 'needs dual control before resolution'
+      note: 'needs dual control before resolution',
+      reason: 'Privacy request requiring dual control approval'
     })
   });
   assert.equal(createResponse.status, 201);
@@ -208,7 +210,8 @@ test('legal request cursor rejects filter mismatch when requestType changes', as
         requester: `privacy-${i}@example.com`,
         targetType: 'user',
         targetId: `11111111-1111-4111-8111-11111111111${i}`,
-        note: 'cursor mismatch setup request'
+        note: 'cursor mismatch setup request',
+        reason: 'Privacy request for cursor mismatch testing'
       })
     });
     assert.equal(create.status, 201);
@@ -258,7 +261,8 @@ test('legal request cursor rejects endpoint mismatch when reused on admin report
       requester: 'endpoint-mismatch@example.com',
       targetType: 'user',
       targetId: '11111111-1111-4111-8111-111111111119',
-      note: 'cursor endpoint mismatch setup request'
+      note: 'cursor endpoint mismatch setup request',
+      reason: 'Privacy request for endpoint mismatch testing'
     })
   });
   assert.equal(create.status, 201);
@@ -305,7 +309,8 @@ test('legal request cursor is reproducible for identical cursor replay', async (
         requester: `dmca-${i}@example.com`,
         targetType: 'match',
         targetId: `21111111-1111-4111-8111-11111111111${i}`,
-        note: 'cursor replay setup request'
+        note: 'cursor replay setup request',
+        reason: 'DMCA takedown request for cursor replay testing'
       })
     });
     assert.equal(create.status, 201);

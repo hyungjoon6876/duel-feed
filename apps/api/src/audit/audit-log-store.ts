@@ -11,7 +11,7 @@ export type AuditMetadata = {
 
 export type AuditRecord = {
   id: string;
-  targetType: 'user' | 'character' | 'comment' | 'match' | 'report' | 'appeal' | 'legal_request';
+  targetType: 'user' | 'character' | 'comment' | 'match' | 'report' | 'appeal' | 'legal_request' | 'change_approval' | 'report_assignment';
   targetId: string;
   action: string;
   metadata: AuditMetadata;

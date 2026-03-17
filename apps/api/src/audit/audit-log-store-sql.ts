@@ -10,7 +10,7 @@ type AuditLogRow = {
   target_id: string;
   action: string;
   reason: string;
-  metadata: string | Record<string, unknown>;
+  metadata: string | AuditMetadata;
   created_at: string;
 };
 

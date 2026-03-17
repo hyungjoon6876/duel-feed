@@ -10,7 +10,7 @@ const mainSource = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'm
 
 test('worker main wiring does not reintroduce MockAiProvider stub', () => {
   assert.equal(mainSource.includes('MockAiProvider'), false);
-  assert.match(mainSource, /createAiProvider\(provider, \{ apiKey: resolveAiApiKey\(envInput\) \}\)/);
+  assert.match(mainSource, /createAiProvider\(provider, \{\s*\n\s*apiKey: resolveAiApiKey\(envInput\),\s*\n\s*allowMock: provider === 'mock'\s*\n\s*\}\)/);
 });
 
 test('worker main wiring keeps real SQL-backed adapters in bootstrap deps', () => {

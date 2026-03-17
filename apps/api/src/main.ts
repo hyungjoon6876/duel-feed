@@ -1,5 +1,8 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createHash, createPublicKey, randomUUID, verify as verifySignature } from 'node:crypto';
+import { createReadStream, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { stat as fsStat } from 'node:fs/promises';
+import { join, extname } from 'node:path';
 import { API_CONTRACT, parseEnv } from '@duel-feed/config';
 import {
   createCharacterRequestSchema,
@@ -45,6 +48,26 @@ import {
   type ReportAppealReviewSqlExecutor,
   type ReportAppealSqlExecutor
 } from './appeals/report-appeal-db.js';
+import { MetricsRegistry } from './metrics/prometheus.js';
+import { recordRequest, registerHttpMetrics } from './metrics/request-metrics.js';
+// Rate limit middleware available for future endpoint migration (currently wired inline via rateLimiter.hit)
+// import { checkRateLimit, type BucketName } from './rate-limit/rate-limit-middleware.js';
+import { PgSqlExecutor, createPgPool } from './db/pg-executor.js';
+import { SqlAuthSessionStore } from './auth/session-store-sql.js';
+import { SqlCharacterStore } from './characters/character-store-sql.js';
+import { SqlMatchStore } from './matches/match-store-sql.js';
+import { SqlVoteStore } from './votes/vote-store-sql.js';
+import { SqlCommentStore } from './comments/comment-store-sql.js';
+import { SqlReportStore } from './reports/report-store-sql.js';
+import { SqlReportAssignmentStore } from './reports/report-assignment-store-sql.js';
+import { SqlReportReviewStore } from './reports/report-review-store-sql.js';
+import { SqlReportAppealStore } from './appeals/report-appeal-store-sql.js';
+import { SqlAuditLogStore } from './audit/audit-log-store-sql.js';
+import { SqlIdempotencyStore } from './idempotency/idempotency-store-sql.js';
+import { SqlOperationStore } from './operations/operation-store-sql.js';
+import { SqlLegalRequestStore } from './legal/legal-request-store-sql.js';
+import { SqlNotificationEventStore } from './notifications/notification-event-store-sql.js';
+import { SqlChangeApprovalStore } from './admin/change-approval-store-sql.js';
 
 type ApiRequest = IncomingMessage;
 type ApiResponse = ServerResponse<IncomingMessage>;
@@ -850,6 +873,75 @@ const LIST_LIMIT_DEFAULT = API_CONTRACT.DEFAULT_LIST_LIMIT;
 const LIST_LIMIT_MAX = API_CONTRACT.MAX_LIST_LIMIT;
 const CURSOR_TTL_MS = API_CONTRACT.CURSOR_TTL_HOURS * 60 * 60 * 1000;
 const metricsInternalToken = process.env.METRICS_INTERNAL_TOKEN ?? 'dev-internal-metrics-token';
+
+// --- Image upload configuration ---
+const UPLOAD_DIR = process.env.UPLOAD_DIR ?? './uploads';
+const MAX_IMAGE_SIZE = 5 * 1024 * 1024; // 5MB
+const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+const EXT_BY_MIME: Record<string, string> = {
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+};
+const MIME_BY_EXT: Record<string, string> = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+};
+
+// Ensure upload directory exists at module load
+const charUploadDir = join(UPLOAD_DIR, 'characters');
+if (!existsSync(charUploadDir)) {
+  mkdirSync(charUploadDir, { recursive: true });
+}
+
+function parseMultipart(body: Buffer, boundary: string): { filename: string; contentType: string; data: Buffer } | null {
+  const boundaryStr = `--${boundary}`;
+  const parts = body.toString('binary').split(boundaryStr);
+
+  for (const part of parts) {
+    if (part.includes('Content-Disposition') && part.includes('filename=')) {
+      const headerEnd = part.indexOf('\r\n\r\n');
+      if (headerEnd === -1) continue;
+
+      const headers = part.slice(0, headerEnd);
+      const filenameMatch = headers.match(/filename="([^"]+)"/);
+      const contentTypeMatch = headers.match(/Content-Type:\s*(.+)/i);
+
+      if (!filenameMatch) continue;
+
+      const dataStart = headerEnd + 4;
+      const dataEnd = part.lastIndexOf('\r\n');
+      const data = Buffer.from(part.slice(dataStart, dataEnd), 'binary');
+
+      return {
+        filename: filenameMatch[1],
+        contentType: contentTypeMatch?.[1]?.trim() ?? 'application/octet-stream',
+        data,
+      };
+    }
+  }
+  return null;
+}
+
+async function readRawBody(req: ApiRequest, maxBytes: number): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let totalSize = 0;
+
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string);
+    totalSize += buf.length;
+    if (totalSize > maxBytes) {
+      throw new Error('PAYLOAD_TOO_LARGE');
+    }
+    chunks.push(buf);
+  }
+
+  return Buffer.concat(chunks);
+}
 const characterStore = new CharacterStore([
   {
     id: '11111111-aaaa-4a7f-b6ef-f3db6af7ba20',
@@ -1537,6 +1629,25 @@ type ApiServerDependencies = {
   auditLogStore?: AuditLogStore;
   operationStore?: OperationStore;
   matchEvaluationQueue?: MatchEvaluationQueuePort;
+  // SQL-backed store overrides (Phase 5 DI wiring)
+  sqlCharacterStore?: SqlCharacterStore;
+  sqlMatchStore?: SqlMatchStore;
+  sqlVoteStore?: SqlVoteStore;
+  sqlCommentStore?: SqlCommentStore;
+  sqlReportStore?: SqlReportStore;
+  sqlReportAssignmentStore?: SqlReportAssignmentStore;
+  sqlReportReviewStore?: SqlReportReviewStore;
+  sqlReportAppealStore?: SqlReportAppealStore;
+  sqlAuditLogStore?: SqlAuditLogStore;
+  sqlIdempotencyStore?: SqlIdempotencyStore;
+  sqlOperationStore?: SqlOperationStore;
+  sqlLegalRequestStore?: SqlLegalRequestStore;
+  sqlNotificationEventStore?: SqlNotificationEventStore;
+  sqlChangeApprovalStore?: SqlChangeApprovalStore;
+  sqlAuthSessionStore?: SqlAuthSessionStore;
+  // Infrastructure
+  metricsRegistry?: MetricsRegistry;
+  pgPool?: import('pg').Pool;
 };
 
 export function createApiServer(deps: ApiServerDependencies = {}) {
@@ -1548,9 +1659,44 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
   const operationStorePort = deps.operationStore ?? operationStore;
   const matchEvaluationQueuePort = deps.matchEvaluationQueue ?? createNoopMatchEvaluationQueue();
 
+  // SQL store overrides (used when DATABASE_URL is configured)
+  const sqlStores = {
+    character: deps.sqlCharacterStore ?? null,
+    match: deps.sqlMatchStore ?? null,
+    vote: deps.sqlVoteStore ?? null,
+    comment: deps.sqlCommentStore ?? null,
+    report: deps.sqlReportStore ?? null,
+    reportAssignment: deps.sqlReportAssignmentStore ?? null,
+    reportReview: deps.sqlReportReviewStore ?? null,
+    reportAppeal: deps.sqlReportAppealStore ?? null,
+    auditLog: deps.sqlAuditLogStore ?? null,
+    idempotency: deps.sqlIdempotencyStore ?? null,
+    operation: deps.sqlOperationStore ?? null,
+    legalRequest: deps.sqlLegalRequestStore ?? null,
+    notificationEvent: deps.sqlNotificationEventStore ?? null,
+    changeApproval: deps.sqlChangeApprovalStore ?? null,
+    authSession: deps.sqlAuthSessionStore ?? null,
+  };
+
+  // Metrics registry (records HTTP request metrics)
+  const metrics = deps.metricsRegistry ?? null;
+  if (metrics) {
+    registerHttpMetrics(metrics);
+  }
+
   return createServer(async (req, res) => {
+  const requestStartMs = Date.now();
   const requestId = req.headers['x-request-id']?.toString() ?? randomUUID();
   const url = new URL(req.url ?? '/', 'http://localhost');
+
+  // Record HTTP request metrics on response completion
+  if (metrics) {
+    res.on('finish', () => {
+      const durationMs = Date.now() - requestStartMs;
+      const route = url.pathname.replace(/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '/:id');
+      recordRequest(metrics, req.method ?? 'UNKNOWN', route, res.statusCode, durationMs);
+    });
+  }
 
   if (url.pathname.startsWith('/api/v1/admin/')) {
     const adminAccess = await hasRequiredAdminAccess(req);
@@ -1609,12 +1755,39 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
       `report_assignment_sla_overdue_unassigned_total ${overdueUnassignedReports}`
     ].join('\n');
 
+    // Append Prometheus registry metrics if available
+    const registryText = metrics ? metrics.toPrometheusText() : '';
+    const fullBody = registryText ? `${body}\n${registryText}` : `${body}\n`;
+
     res.writeHead(200, {
       'content-type': 'text/plain; version=0.0.4; charset=utf-8',
       'x-request-id': requestId
     });
-    res.end(`${body}\n`);
+    res.end(fullBody);
     return;
+  }
+
+  // --- Static file serving for uploaded character images ---
+  if (req.method === 'GET' && url.pathname.startsWith('/api/v1/uploads/characters/')) {
+    const filename = url.pathname.split('/').pop();
+    if (!filename || filename.includes('..') || filename.includes('/')) {
+      return sendJson(res, 400, failure('INVALID_PATH', 'Invalid filename', requestId), requestId);
+    }
+    const filepath = join(UPLOAD_DIR, 'characters', filename);
+    try {
+      const fileStat = await fsStat(filepath);
+      const ext = extname(filename).toLowerCase();
+      res.writeHead(200, {
+        'Content-Type': MIME_BY_EXT[ext] ?? 'application/octet-stream',
+        'Content-Length': String(fileStat.size),
+        'Cache-Control': 'public, max-age=86400',
+        'x-request-id': requestId,
+      });
+      createReadStream(filepath).pipe(res);
+      return;
+    } catch {
+      return sendJson(res, 404, failure('NOT_FOUND', 'Image not found', requestId), requestId);
+    }
   }
 
   if (req.method === 'GET' && (url.pathname === '/auth/google/start' || url.pathname === '/api/v1/auth/google/start')) {
@@ -1911,6 +2084,7 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
         );
       }
 
+      const characterBefore = characterStore.get(characterById[1]);
       const patched = characterStore.patch({ id: characterById[1], actorUserId: token.userId, actorRole, ...parsed.data });
       if (!patched.ok) {
         const status = patched.code === 'RESOURCE_NOT_FOUND' ? 404 : 403;
@@ -1920,6 +2094,33 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
           failure(patched.code, patched.code === 'FORBIDDEN' ? 'Character update denied' : 'Character not found', requestId),
           requestId
         );
+      }
+
+      if (actorRole === 'MODERATOR' || actorRole === 'ADMIN') {
+        const auditId = randomUUID();
+        auditLogStore.append({
+          id: auditId,
+          targetType: 'character',
+          targetId: patched.character.id,
+          action: 'update',
+          createdAt: patched.character.updatedAt,
+          metadata: {
+            requestId,
+            traceId: resolveTraceId(req, requestId),
+            actorRole: resolveActorRole(req),
+            reason: (parsed.data as { reason?: string }).reason ?? 'moderator_character_update',
+            before: {
+              name: characterBefore?.name ?? null,
+              summary: characterBefore?.summary ?? null,
+              visibility: characterBefore?.visibility ?? null
+            },
+            after: {
+              name: patched.character.name,
+              summary: patched.character.summary,
+              visibility: patched.character.visibility
+            }
+          }
+        });
       }
 
       return sendJson(res, 200, success(patched.character, requestId), requestId);
@@ -2274,6 +2475,15 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
         );
       }
 
+      if (body.reason.length < API_CONTRACT.REASON_MIN_LEN || body.reason.length > API_CONTRACT.REASON_MAX_LEN) {
+        return sendJson(
+          res,
+          400,
+          failure('VALIDATION_ERROR', `reason must be ${API_CONTRACT.REASON_MIN_LEN}-${API_CONTRACT.REASON_MAX_LEN} characters`, requestId),
+          requestId
+        );
+      }
+
       const created = changeApprovalStore.createApprovalRequest({
         changeId: approvalRequestMatch[1],
         targetType: body.targetType,
@@ -2286,6 +2496,21 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
         const status = created.code === 'APPROVAL_ALREADY_EXISTS' ? 409 : 400;
         return sendJson(res, status, failure(created.code, created.message, requestId), requestId);
       }
+
+      auditLogStore.append({
+        id: randomUUID(),
+        targetType: 'change_approval',
+        targetId: created.record.changeId,
+        action: 'approval_request_created',
+        createdAt: new Date().toISOString(),
+        metadata: {
+          requestId,
+          traceId: resolveTraceId(req, requestId),
+          actorRole: resolveActorRole(req),
+          reason: body.reason,
+          after: { targetType: body.targetType, targetId: body.targetId, status: created.record.status }
+        }
+      });
 
       return sendJson(
         res,
@@ -2339,8 +2564,8 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
 
       const body = (await readJsonBody(req)) as { reason?: string | null };
       const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
-      if (!reason) {
-        return sendJson(res, 400, failure('VALIDATION_ERROR', 'reason is required', requestId), requestId);
+      if (!reason || reason.length < API_CONTRACT.REASON_MIN_LEN || reason.length > API_CONTRACT.REASON_MAX_LEN) {
+        return sendJson(res, 400, failure('VALIDATION_ERROR', `reason is required (${API_CONTRACT.REASON_MIN_LEN}-${API_CONTRACT.REASON_MAX_LEN} characters)`, requestId), requestId);
       }
 
       const approved = changeApprovalStore.approveChange({
@@ -2365,6 +2590,22 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
           requestId
         );
       }
+
+      auditLogStore.append({
+        id: randomUUID(),
+        targetType: 'change_approval',
+        targetId: approved.record.changeId,
+        action: 'change_approved',
+        createdAt: new Date().toISOString(),
+        metadata: {
+          requestId,
+          traceId: resolveTraceId(req, requestId),
+          actorRole: resolveActorRole(req),
+          reason,
+          before: { status: 'pending' },
+          after: { status: approved.record.status, approvedBy: approved.record.approvedByUserId }
+        }
+      });
 
       return sendJson(
         res,
@@ -3014,6 +3255,23 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
     try {
       const now = new Date().toISOString();
       closeActiveReportAssignments(report.id, now);
+
+      auditLogStore.append({
+        id: randomUUID(),
+        targetType: 'report_assignment',
+        targetId: activeAssignment.id,
+        action: 'unassign',
+        createdAt: now,
+        metadata: {
+          requestId,
+          traceId: resolveTraceId(req, requestId),
+          actorRole: resolveActorRole(req),
+          reason: 'report_assignment_unassigned',
+          before: { assigneeUserId: activeAssignment.assigneeUserId, priority: activeAssignment.priority },
+          after: { unassignedAt: now }
+        }
+      });
+
       return sendJson(
         res,
         200,
@@ -3089,11 +3347,11 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
         );
       }
 
-      if (body.reason.length < 3 || body.reason.length > 500) {
+      if (body.reason.length < API_CONTRACT.REASON_MIN_LEN || body.reason.length > API_CONTRACT.REASON_MAX_LEN) {
         return sendJson(
           res,
           400,
-          failure('VALIDATION_ERROR', 'Invalid input', requestId, { reason: 'invalid_reason_length' }),
+          failure('VALIDATION_ERROR', `reason must be ${API_CONTRACT.REASON_MIN_LEN}-${API_CONTRACT.REASON_MAX_LEN} characters`, requestId, { reason: 'invalid_reason_length' }),
           requestId,
           rateLimitHeaders(adminRate)
         );
@@ -3159,6 +3417,21 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
         reason: body.reason,
         assignedAt: now,
         unassignedAt: null
+      });
+
+      auditLogStore.append({
+        id: randomUUID(),
+        targetType: 'report_assignment',
+        targetId: assignmentId,
+        action: 'assign',
+        createdAt: now,
+        metadata: {
+          requestId,
+          traceId: resolveTraceId(req, requestId),
+          actorRole: resolveActorRole(req),
+          reason: body.reason,
+          after: { reportId: report.id, assigneeUserId: body.assigneeUserId, priority }
+        }
       });
 
       if (firstAssignmentLatencyMs !== null) {
@@ -3327,7 +3600,7 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
           traceId: resolveTraceId(req, requestId),
           actorRole: resolveActorRole(req),
           reason: parsed.data.note,
-          before: { status: 'in_review' },
+          before: { status: previousStatus },
           after: { status: report.status }
         }
       });
@@ -3606,6 +3879,120 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
     );
   }
 
+  // --- Admin: Character image upload ---
+  const adminCharImageMatch = url.pathname.match(/^\/api\/v1\/admin\/characters\/([^/]+)\/image$/);
+  if (req.method === 'POST' && adminCharImageMatch) {
+    const characterId = adminCharImageMatch[1];
+    const token = parseAccessToken(req.headers.authorization?.toString());
+    if (!token) {
+      return sendJson(res, 401, failure('UNAUTHORIZED', 'Missing bearer token', requestId), requestId);
+    }
+
+    const contentType = req.headers['content-type'] ?? '';
+    const boundaryMatch = contentType.match(/boundary=([^\s;]+)/);
+    if (!contentType.startsWith('multipart/form-data') || !boundaryMatch) {
+      return sendJson(
+        res,
+        415,
+        failure('UNSUPPORTED_MEDIA_TYPE', 'Expected multipart/form-data with boundary', requestId),
+        requestId
+      );
+    }
+
+    try {
+      const rawBody = await readRawBody(req, MAX_IMAGE_SIZE + 1024); // allow boundary overhead
+      const parsed = parseMultipart(rawBody, boundaryMatch[1]);
+      if (!parsed) {
+        return sendJson(
+          res,
+          400,
+          failure('VALIDATION_ERROR', 'No image file found in request body', requestId),
+          requestId
+        );
+      }
+
+      if (!ALLOWED_IMAGE_TYPES.includes(parsed.contentType)) {
+        return sendJson(
+          res,
+          400,
+          failure('VALIDATION_ERROR', 'Invalid image type. Allowed: jpeg, png, webp, gif', requestId, {
+            contentType: parsed.contentType,
+          }),
+          requestId
+        );
+      }
+
+      if (parsed.data.length > MAX_IMAGE_SIZE) {
+        return sendJson(
+          res,
+          413,
+          failure('PAYLOAD_TOO_LARGE', 'Image must be 5MB or less', requestId),
+          requestId
+        );
+      }
+
+      // Verify character exists
+      const character = characterStore.get(characterId);
+      if (!character) {
+        return sendJson(
+          res,
+          404,
+          failure('RESOURCE_NOT_FOUND', 'Character not found', requestId),
+          requestId
+        );
+      }
+
+      const ext = EXT_BY_MIME[parsed.contentType] ?? '.bin';
+      const savedFilename = `${characterId}-${Date.now()}${ext}`;
+      const savedPath = join(UPLOAD_DIR, 'characters', savedFilename);
+      writeFileSync(savedPath, parsed.data);
+
+      const avatarUrl = `/api/v1/uploads/characters/${savedFilename}`;
+
+      // Update character record with new avatar URL
+      const beforeAvatar = character.avatarUrl ?? null;
+      characterStore.patch({
+        id: characterId,
+        actorUserId: token.userId,
+        actorRole: 'ADMIN',
+        avatarUrl,
+      });
+
+      auditLogStore.append({
+        id: randomUUID(),
+        targetType: 'character',
+        targetId: characterId,
+        action: 'image_upload',
+        createdAt: new Date().toISOString(),
+        metadata: {
+          requestId,
+          traceId: resolveTraceId(req, requestId),
+          actorRole: 'ADMIN',
+          reason: 'admin_character_image_upload',
+          before: { avatarUrl: beforeAvatar },
+          after: { avatarUrl }
+        }
+      });
+
+      return sendJson(
+        res,
+        200,
+        success({ avatarUrl }, requestId),
+        requestId
+      );
+    } catch (error) {
+      if (error instanceof Error && error.message === 'PAYLOAD_TOO_LARGE') {
+        return sendJson(
+          res,
+          413,
+          failure('PAYLOAD_TOO_LARGE', 'Image must be 5MB or less', requestId),
+          requestId
+        );
+      }
+      return sendJson(res, 500, failure('INTERNAL_ERROR', 'Unexpected error', requestId), requestId);
+    }
+  }
+
   if (req.method === 'GET' && url.pathname === '/api/v1/admin/reports') {
     const token = parseAccessToken(req.headers.authorization?.toString());
     if (!token) {
@@ -3635,11 +4022,13 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
     const reportCreatedAtFrom = url.searchParams.get('reportCreatedAtFrom');
     const reportCreatedFromAlias = url.searchParams.get('reportCreatedFrom');
     const createdAtFrom = url.searchParams.get('createdAtFrom') ?? reportCreatedAtFrom ?? reportCreatedFromAlias;
-    const createdFrom = url.searchParams.get('createdFrom') ?? createdAtFrom ?? createdAt;
+    const dateFrom = url.searchParams.get('dateFrom');
+    const createdFrom = url.searchParams.get('createdFrom') ?? createdAtFrom ?? dateFrom ?? createdAt;
     const reportCreatedAtTo = url.searchParams.get('reportCreatedAtTo');
     const reportCreatedToAlias = url.searchParams.get('reportCreatedTo');
     const createdAtTo = url.searchParams.get('createdAtTo') ?? reportCreatedAtTo ?? reportCreatedToAlias;
-    const createdTo = url.searchParams.get('createdTo') ?? createdAtTo ?? createdAt;
+    const dateTo = url.searchParams.get('dateTo');
+    const createdTo = url.searchParams.get('createdTo') ?? createdAtTo ?? dateTo ?? createdAt;
     const reportResolvedAt = url.searchParams.get('reportResolvedAt');
     const reportResolved = url.searchParams.get('reportResolved');
     const resolvedAt = url.searchParams.get('resolvedAt') ?? reportResolvedAt ?? reportResolved;
@@ -4305,6 +4694,55 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
     return sendJson(res, 200, success({ items, limit }, requestId, { nextCursor }), requestId);
   }
 
+  if (req.method === 'GET' && url.pathname === '/api/v1/admin/moderation-actions') {
+    const token = parseAccessToken(req.headers.authorization?.toString());
+    if (!token) {
+      return sendJson(res, 401, failure('UNAUTHORIZED', 'Missing bearer token', requestId), requestId);
+    }
+
+    if (!isModeratorOrAdmin(req)) {
+      return sendJson(res, 403, failure('FORBIDDEN', 'Admin moderation actions access denied', requestId), requestId);
+    }
+
+    const limitRaw = url.searchParams.get('limit');
+    const limit = limitRaw ? Number(limitRaw) : LIST_LIMIT_DEFAULT;
+    if (!Number.isInteger(limit) || limit < 1 || limit > LIST_LIMIT_MAX) {
+      return sendJson(res, 400, failure('VALIDATION_ERROR', 'Invalid input', requestId, { reason: 'invalid_limit' }), requestId);
+    }
+
+    const filterTargetType = url.searchParams.get('targetType');
+    const filterAction = url.searchParams.get('action');
+    const filterDateFrom = url.searchParams.get('dateFrom');
+    const filterDateTo = url.searchParams.get('dateTo');
+
+    if (filterTargetType && !['report', 'match', 'comment'].includes(filterTargetType)) {
+      return sendJson(res, 400, failure('VALIDATION_ERROR', 'Invalid input', requestId, { reason: 'invalid_target_type_filter' }), requestId);
+    }
+
+    if (filterAction && !['limit', 'hide', 'restore', 'suspend_user', 'warn_user', 'archive', 'appeal_review'].includes(filterAction)) {
+      return sendJson(res, 400, failure('VALIDATION_ERROR', 'Invalid input', requestId, { reason: 'invalid_action_filter' }), requestId);
+    }
+
+    if (!isValidIsoDateTime(filterDateFrom) || !isValidIsoDateTime(filterDateTo)) {
+      return sendJson(res, 400, failure('VALIDATION_ERROR', 'Invalid input', requestId, { reason: 'invalid_date_filter' }), requestId);
+    }
+
+    if (filterDateFrom && filterDateTo && filterDateFrom > filterDateTo) {
+      return sendJson(res, 400, failure('VALIDATION_ERROR', 'Invalid input', requestId, { reason: 'invalid_date_range' }), requestId);
+    }
+
+    const filtered = moderationActions
+      .filter((entry) => (filterTargetType ? entry.targetType === filterTargetType : true))
+      .filter((entry) => (filterAction ? entry.action === filterAction : true))
+      .filter((entry) => (filterDateFrom ? entry.createdAt >= filterDateFrom : true))
+      .filter((entry) => (filterDateTo ? entry.createdAt <= filterDateTo : true))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+
+    const page = filtered.slice(0, limit);
+
+    return sendJson(res, 200, success({ items: page, total: filtered.length, limit }, requestId), requestId);
+  }
+
   if (req.method === 'GET' && url.pathname === '/api/v1/admin/legal-requests') {
     const token = parseAccessToken(req.headers.authorization?.toString());
     if (!token) {
@@ -4408,6 +4846,7 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
         targetType?: string;
         targetId?: string;
         note?: string;
+        reason?: string;
         dueAt?: string;
         legalHold?: boolean;
         legalHoldExpiresAt?: string;
@@ -4415,6 +4854,11 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
 
       if (!body.requestType || !body.requester || !body.targetType) {
         return sendJson(res, 400, failure('VALIDATION_ERROR', 'Invalid input', requestId, { reason: 'missing_required_fields' }), requestId);
+      }
+
+      const legalReason = typeof body.reason === 'string' ? body.reason.trim() : '';
+      if (!legalReason || legalReason.length < API_CONTRACT.REASON_MIN_LEN || legalReason.length > API_CONTRACT.REASON_MAX_LEN) {
+        return sendJson(res, 400, failure('VALIDATION_ERROR', 'reason must be 10-1000 characters', requestId, { reason: 'invalid_reason_length' }), requestId);
       }
 
       const legalHold = body.legalHold ?? false;
@@ -4449,7 +4893,7 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
           requestId,
           traceId: resolveTraceId(req, requestId),
           actorRole: resolveActorRole(req),
-          reason: 'legal_request_created',
+          reason: legalReason,
           before: { status: null },
           after: { status: created.status }
         }
@@ -4546,6 +4990,11 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
         return sendJson(res, 400, failure('VALIDATION_ERROR', 'Invalid input', requestId, { reason: 'missing_required_fields' }), requestId);
       }
 
+      const resolveReason = typeof body.reason === 'string' ? body.reason.trim() : '';
+      if (resolveReason.length < API_CONTRACT.REASON_MIN_LEN || resolveReason.length > API_CONTRACT.REASON_MAX_LEN) {
+        return sendJson(res, 400, failure('VALIDATION_ERROR', 'reason must be 10-1000 characters', requestId, { reason: 'invalid_reason_length' }), requestId);
+      }
+
       const legalBefore = legalRequestStore.getById(resolveLegalMatch[1]);
       const resolved = legalRequestStore.resolve({
         id: resolveLegalMatch[1],
@@ -4570,7 +5019,7 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
           requestId,
           traceId: resolveTraceId(req, requestId),
           actorRole: resolveActorRole(req),
-          reason: body.reason,
+          reason: resolveReason,
           before: { status: legalBefore?.status ?? null },
           after: { status: resolved.record.status }
         }
@@ -6923,11 +7372,29 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
         );
       }
 
+      const reevalAuditId = randomUUID();
+      auditLogStore.append({
+        id: reevalAuditId,
+        targetType: 'match',
+        targetId: reevaluated.match.id,
+        action: 're_evaluate',
+        createdAt: operation.createdAt,
+        metadata: {
+          requestId,
+          traceId: resolveTraceId(req, requestId),
+          actorRole: resolveActorRole(req),
+          reason: body.reason,
+          before: { status: reevaluated.previous.status },
+          after: { status: reevaluated.match.status, operationId: operation.id }
+        }
+      });
+
       const responseBody = success(
         {
           id: reevaluated.match.id,
           status: reevaluated.match.status,
-          operationId: operation.id
+          operationId: operation.id,
+          auditId: reevalAuditId
         },
         requestId,
         { links: { status: `/api/v1/operations/${operation.id}` } }
@@ -7265,7 +7732,41 @@ export function createApiServer(deps: ApiServerDependencies = {}) {
 }
 
 if (process.env.DUEL_FEED_DISABLE_LISTEN !== '1') {
-  const server = createApiServer();
+  const DATABASE_URL = process.env.DATABASE_URL;
+  const CURSOR_SECRET = process.env.CURSOR_SIGNING_SECRET ?? 'dev-cursor-secret-min-32-chars!!';
+
+  const serverDeps: ApiServerDependencies = {
+    metricsRegistry: new MetricsRegistry(),
+  };
+
+  if (DATABASE_URL) {
+    const pool = createPgPool(DATABASE_URL);
+    const db = new PgSqlExecutor(pool);
+
+    Object.assign(serverDeps, {
+      sqlAuthSessionStore: new SqlAuthSessionStore(db),
+      sqlCharacterStore: new SqlCharacterStore(db, CURSOR_SECRET),
+      sqlMatchStore: new SqlMatchStore(db, CURSOR_SECRET),
+      sqlVoteStore: new SqlVoteStore(db),
+      sqlCommentStore: new SqlCommentStore(db, CURSOR_SECRET),
+      sqlReportStore: new SqlReportStore(db, CURSOR_SECRET),
+      sqlReportAssignmentStore: new SqlReportAssignmentStore(db),
+      sqlReportReviewStore: new SqlReportReviewStore(db),
+      sqlReportAppealStore: new SqlReportAppealStore(db, CURSOR_SECRET),
+      sqlAuditLogStore: new SqlAuditLogStore(db),
+      sqlIdempotencyStore: new SqlIdempotencyStore(db),
+      sqlOperationStore: new SqlOperationStore(db),
+      sqlLegalRequestStore: new SqlLegalRequestStore(db, CURSOR_SECRET),
+      sqlNotificationEventStore: new SqlNotificationEventStore(db),
+      sqlChangeApprovalStore: new SqlChangeApprovalStore(db),
+      pgPool: pool,
+    } satisfies Partial<ApiServerDependencies>);
+    console.log(JSON.stringify({ level: 'info', service: 'api', msg: 'SQL adapters wired via DATABASE_URL' }));
+  } else {
+    console.log(JSON.stringify({ level: 'info', service: 'api', msg: 'Using in-memory stores (DATABASE_URL not set)' }));
+  }
+
+  const server = createApiServer(serverDeps);
   server.listen(port, () => {
     console.log(JSON.stringify({ level: 'info', service: 'api', msg: 'api server started', port }));
   });

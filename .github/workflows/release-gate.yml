@@ -36,8 +36,10 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: cd apps/api && node --import tsx --test 'src/**/*.test.ts'
-      - run: cd apps/worker && node --import tsx --test 'src/**/*.test.ts'
+      - name: API unit tests (excluding integration)
+        run: cd apps/api && bash -c 'node --import tsx --test $(ls src/**/*.test.ts | grep -v integration)'
+      - name: Worker unit tests
+        run: cd apps/worker && node --import tsx --test 'src/**/*.test.ts'
 
   integration-test:
     needs: unit-test
@@ -63,8 +65,33 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: cd packages/db && DATABASE_URL=postgresql://test:test@localhost:5432/duel_feed_test npx prisma migrate deploy
-      - run: DATABASE_URL=postgresql://test:test@localhost:5432/duel_feed_test REDIS_URL=redis://localhost:6379 cd apps/api && node --import tsx --test 'src/**/*.integration.test.ts'
+      - name: Run Prisma migrations
+        run: cd packages/db && npx prisma migrate deploy
+        env:
+          DATABASE_URL: postgresql://test:test@localhost:5432/duel_feed_test
+      - name: API integration tests
+        run: cd apps/api && node --import tsx --test 'src/**/*.integration.test.ts'
+        env:
+          DATABASE_URL: postgresql://test:test@localhost:5432/duel_feed_test
+          REDIS_URL: redis://localhost:6379
+
+  contract-test:
+    needs: unit-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Schemathesis
+        run: pip install schemathesis
+      - name: Validate OpenAPI spec (dry-run)
+        run: bash tests/contract/run-contract.sh --dry-run
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: contract-report
+          path: artifacts/contract-report.json
 
   security-headers:
     needs: unit-test
@@ -77,7 +104,10 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: SECURITY_TEST_ENABLED=1 node --import tsx --test tests/security/http-headers.test.ts
+      - name: Security headers test
+        run: node --import tsx --test tests/security/http-headers.test.ts
+        env:
+          SECURITY_TEST_ENABLED: '1'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -93,10 +123,15 @@ jobs:
       - run: bash scripts/ops/legal-docs-gate.sh
 
   artifacts:
-    needs: [integration-test, security-headers, compliance-gate]
+    needs: [integration-test, contract-test, security-headers, compliance-gate]
     runs-on: ubuntu-latest
     if: always()
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts/
+          merge-multiple: true
       - uses: actions/upload-artifact@v4
         with:
           name: release-gate-artifacts

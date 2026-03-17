@@ -10,7 +10,7 @@ type CharacterRow = {
   name: string;
   summary: string;
   avatar_url: string;
-  core_stats: string | Record<string, number>;
+  core_stats: string | CharacterRecord['coreStats'];
   traits: string | Record<string, unknown>;
   meta: string | Record<string, unknown>;
   is_original_confirmed: boolean;

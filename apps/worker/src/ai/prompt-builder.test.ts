@@ -29,8 +29,8 @@ test('buildEvaluationPrompt includes character names and stats', () => {
   assert.match(prompt.system, /Return JSON only/);
   assert.match(prompt.user, /Knight/);
   assert.match(prompt.user, /Mage/);
-  assert.match(prompt.user, /"atk": 75/);
-  assert.match(prompt.user, /"atk": 92/);
+  assert.match(prompt.user, /atk=75/);
+  assert.match(prompt.user, /atk=92/);
 });
 
 test('buildEvaluationPrompt handles null description', () => {
@@ -39,7 +39,8 @@ test('buildEvaluationPrompt handles null description', () => {
 
   const prompt = buildEvaluationPrompt(input);
 
-  assert.match(prompt.user, /"description": null/);
+  assert.doesNotMatch(prompt.user, /Context:/);
+  assert.match(prompt.user, /Knight/);
 });
 
 test('parseEvaluationResponse parses valid response', () => {

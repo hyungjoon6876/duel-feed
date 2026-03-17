@@ -15,11 +15,21 @@ type FakeRow = {
   evaluation_error_code: string | null;
   left_id: string;
   left_name: string;
+  left_summary: string;
   left_core_stats: Record<string, number>;
+  left_abilities: string;
+  left_fighting_style: string;
+  left_weaknesses: string;
+  left_lore: string;
   left_traits: Record<string, unknown>;
   right_id: string;
   right_name: string;
+  right_summary: string;
   right_core_stats: Record<string, number>;
+  right_abilities: string;
+  right_fighting_style: string;
+  right_weaknesses: string;
+  right_lore: string;
   right_traits: Record<string, unknown>;
 };
 
@@ -83,11 +93,21 @@ function makeRow(overrides: Partial<FakeRow> = {}): FakeRow {
     evaluation_error_code: null,
     left_id: 'char-l',
     left_name: 'Hero',
+    left_summary: 'A brave hero',
     left_core_stats: { attack: 80, defense: 60 },
+    left_abilities: 'Sword mastery',
+    left_fighting_style: 'Aggressive',
+    left_weaknesses: 'Magic',
+    left_lore: 'Born in the north',
     left_traits: { alignment: 'good' },
     right_id: 'char-r',
     right_name: 'Villain',
+    right_summary: 'A dark villain',
     right_core_stats: { attack: 70, defense: 75 },
+    right_abilities: 'Dark magic',
+    right_fighting_style: 'Defensive',
+    right_weaknesses: 'Light',
+    right_lore: 'Corrupted by power',
     right_traits: { alignment: 'evil' },
     ...overrides,
   };
@@ -111,13 +131,23 @@ test('getMatchForEvaluation returns snapshot for evaluating match', async () => 
   assert.deepEqual(snapshot.leftCharacter, {
     id: 'char-l',
     name: 'Hero',
+    summary: 'A brave hero',
     coreStats: { attack: 80, defense: 60 },
+    abilities: 'Sword mastery',
+    fightingStyle: 'Aggressive',
+    weaknesses: 'Magic',
+    lore: 'Born in the north',
     traits: { alignment: 'good' },
   });
   assert.deepEqual(snapshot.rightCharacter, {
     id: 'char-r',
     name: 'Villain',
+    summary: 'A dark villain',
     coreStats: { attack: 70, defense: 75 },
+    abilities: 'Dark magic',
+    fightingStyle: 'Defensive',
+    weaknesses: 'Light',
+    lore: 'Corrupted by power',
     traits: { alignment: 'evil' },
   });
 });
